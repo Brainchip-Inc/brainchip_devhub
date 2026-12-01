@@ -127,11 +127,24 @@ Reference: Chowdhery et al., *Visual Wake Words Dataset* (2019),
 
 ## Dataset setup
 
-The dataset can be downloaded from the SiLabs ML benchmarks mirror:
+The dataset (derived from MS-COCO 2014) is downloaded automatically from the
+BrainChip dataset mirror the first time the scripts or notebooks load it
+(about 224 MB; it needs access to `data.brainchip.com`). Nothing needs to be
+done by hand.
+
+To download it manually instead (for example on an offline machine), fetch
+`https://data.brainchip.com/dataset-mirror/vww/vw_coco2014_96_trainval.tar.gz`
+and extract it into `./data`. The archive holds `train/` and `val/` folders,
+but the scripts expect one folder per class (`person/` and `non_person/`)
+under `./data/vw_coco2014_96`, so merge the two splits:
 
 ```bash
-wget https://www.silabs.com/public/files/github/machine_learning/benchmarks/datasets/vw_coco2014_96.tar.gz
-tar -xzf vw_coco2014_96.tar.gz
+mkdir -p data && tar -xzf vw_coco2014_96_trainval.tar.gz -C data
+cd data/vw_coco2014_96
+mkdir -p person non_person
+find train/person val/person -type f -exec mv -t person {} +
+find train/non_person val/non_person -type f -exec mv -t non_person {} +
+rmdir train/person train/non_person val/person val/non_person train val
 ```
 
 The scripts default to looking for the data at `./data/vw_coco2014_96`. If you
