@@ -11,8 +11,8 @@ If you ARE on Colab, this is the file that gets you running:
   - Points Python at the right folders (repo root for brainchip_utils,
     this example's folder for vww_data / vww_model / vww_train)
   - Installs akida_models, tf_keras, and pooch
-  - Downloads and extracts the VWW dataset (derived from MS-COCO 2014,
-    hosted by Silicon Labs) if it isn't already present
+  (The VWW dataset, derived from MS-COCO 2014, is downloaded by vww_data.py
+  the first time it is loaded.)
 
 Called from the notebook's first cell like:
     import colab_setup
@@ -26,9 +26,6 @@ REPO_URL = 'https://github.com/Brainchip-Inc/brainchip_devhub.git'
 REPO_DIR = 'brainchip_devhub'
 EXAMPLE_SUBDIR = 'akida1/model_zoo/vww'
 
-DATA_DIR = './data/vw_coco2014_96'
-DATASET_URL = ('https://www.silabs.com/public/files/github/machine_learning/'
-               'benchmarks/datasets/vw_coco2014_96.tar.gz')
 
 
 def _run(cmd):
@@ -59,14 +56,6 @@ def setup():
     sys.path.insert(0, os.getcwd())
 
     _run('pip install -q akida_models==1.14.0 tf_keras pooch')
-
-    if not os.path.exists(DATA_DIR):
-        os.makedirs('./data', exist_ok=True)
-        _run(f'wget -q {DATASET_URL}')
-        _run('tar -xzf vw_coco2014_96.tar.gz -C ./data')
-        print('Dataset downloaded and extracted to', DATA_DIR)
-    else:
-        print('Dataset already present at', DATA_DIR)
 
     print(f'Colab setup complete. Working directory: {os.getcwd()}')
     print('If TensorFlow was just installed/upgraded, restart the runtime '
