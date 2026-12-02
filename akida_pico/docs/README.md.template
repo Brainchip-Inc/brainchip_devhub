@@ -79,6 +79,9 @@ Longer reading that goes with the examples:
   hardware limits, validation at every stage, deployment and power measurement.
 - [Model Training & Fine-Tuning Guide](docs/Akida_Pico_Model_Training_and_Fine-Tuning_Guide.md):
   data preparation, the evaluation protocol, architecture changes and troubleshooting.
+- [Customizing the KWS Model](docs/Customizing_the_Akida_Pico_KWS_Model.md): a short path through the
+  two guides above for your own keywords. The [kws example's version](model_zoo/kws/docs/customizing_the_kws_model.md)
+  is tied to the scripts and notebooks in this repo.
 
 ---
 
