@@ -176,10 +176,57 @@ exact and takes one chunk per call. Quantization is post-training with `quantize
 (8-bit weights and activations, 16-bit input for raw audio).
 *Source: `akida_pico/model_zoo/kws/docs/README.md.template`.*
 
+**[Pico] A model has to fit one `TNP_R`, and the KWS model is already close to the limit.**
+In the software Pico mapper (`akida.PicoIP()`, `map(..., hw_only=True)`, akida 2.19.1), the
+mapper checks the model against two memories of the `TNP_R` and raises a `RuntimeError` when
+either is exceeded. Widening the channels of the KWS architecture (12 classes, 6 SSM blocks):
+
+| Parameters | Channels per block | Result |
+| --- | --- | --- |
+| 26,464 | 8, 16, 16, 32, 48, 64 | maps: 1 sequence, 1 `TNP_R` |
+| 47,584 (the pretrained model) | 8, 16, 32, 64, 96, 128 | maps: 1 sequence, 1 `TNP_R` |
+| 54,976 | 16, 32, 64, 64, 96, 128 | rejected: TSRAM 911 words, limit 892 |
+| 56,032 | 8, 16, 32, 64, 128, 160 | rejected: TSRAM 920 words, limit 892 |
+| 63,424 | 16, 32, 64, 96, 128, 128 | rejected: TSRAM 983 words, limit 892 |
+| 92,992 | 16, 32, 64, 128, 192, 256 | rejected: TSRAM 1,235 words (limit 892), FSRAM 11,144 words (limit 8,192) |
+
+The limits are the mapper's own: TSRAM 892 51-bit words and FSRAM 8,192 64-bit words per
+`TNP_R`. So there is little headroom above the pretrained model, which is why the KWS example
+has a `small` and a `base` preset and no larger one. The same measurements mapped a smaller
+chunk (subsampling `[4, 4, 2, 2, 2, 1]`, 128 samples per call) and a shorter window (8,192
+samples) of the `base` model to 1 sequence and 1 `TNP_R` as well.
+*Source: measured, software Pico mapper, `akida_pico/model_zoo/kws` (`kws_model.py`
+architectures). **(unconfirmed:** whether the Pico FPGA's `TNP_R` has the same limits, and which
+of the memory limits scales with channels or with state size; mapping the same models on the
+FPGA, or BrainChip engineering input, would settle both.)*
+
+**[Pico] Calibrate recurrent models on long segments.** Post-training quantization of a stateful
+KWS model lost most of its accuracy when calibrated on short segments. The demo model of the
+Pico KWS training notebook (the `small` preset, 6 classes, float accuracy 76% on a 100-clip test
+split) quantized to:
+
+| Calibration set | Quantized accuracy |
+| --- | --- |
+| 100 × 1,024 samples, from the middle of training clips | 53 % (58 % in the notebook run) |
+| 500 × 1,024, middle | 58 % |
+| 100 × 1,024, random position | 60 % |
+| 100 × 4,096, middle | 75 % (73 % in the notebook run) |
+| 500 × 4,096, random position | 75 % |
+| 100 whole 16,384-sample clips | 75 % |
+
+So the length of the segments mattered, and their number and position did not. The pretrained
+model's committed set uses 1,024-sample segments and quantizes with a 0.4-point loss (500-clip
+subset), so this is not true of every model. The KWS custom pipeline now defaults to 4,096.
+*Source: measured, one model and one seed, `akida_pico/model_zoo/kws` (`kws_notebook_training`,
+`quantization.calibration_length`). **(unconfirmed:** why. We think the recurrent state needs
+time to build up to its normal range, so short segments never show quantization the activations
+of a full clip; checking the activation ranges per segment length, or repeating this on other
+models and seeds, would settle it.)*
+
 **Not yet recorded (unconfirmed; BrainChip engineering input would settle each):**
 how many `TNP_R` the FPGA has, and how a `TNP_R` relates to an Akida 2 NP; whether Pico has a
-HwPr equivalent; memory limits for weights and state; input-size limits; silicon status and
-target clock; power or energy figures.
+HwPr equivalent; what the TSRAM and FSRAM hold and which model dimensions use them; input-size
+limits; silicon status and target clock; power or energy figures.
 
 ## Graph constraints
 

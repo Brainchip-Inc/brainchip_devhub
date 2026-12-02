@@ -16,9 +16,9 @@ That is the same head structure as the 12-class Speech Commands model; measure t
 on Pico after changing the number of classes rather than assuming it matches.
 
 Recordings can be any sample rate and mono or stereo, in 8/16/24/32-bit PCM or float WAV;
-they are resampled to 16 kHz, mixed to mono and fitted to the model's 16,384-sample window
-(zero-padded at the end, or cropped keeping the last samples, as the Speech Commands recipe
-does). Convert other formats first, e.g. ``ffmpeg -i in.mp3 out.wav``.
+they are resampled to ``audio.sample_rate`` (16 kHz by default), mixed to mono and fitted to the
+``audio.window`` of the config (16,384 samples by default: zero-padded at the end, or cropped
+keeping the last samples, as the Speech Commands recipe does). Convert other formats first, e.g. ``ffmpeg -i in.mp3 out.wav``.
 
 **Splits.** Files are assigned to train, validation and test by a hash of the file name,
 so the split is the same on every run. The part of the name before ``_nohash_`` is the
@@ -42,56 +42,11 @@ import numpy as np
 from scipy import signal
 from scipy.io import wavfile
 
+from kws_config import DEFAULT_CONFIG, load_config  # noqa: F401  load_config is re-exported
 from kws_data import SAMPLE_LENGTH, SAMPLE_RATE
 
 SPLITS = ('train', 'validation', 'test')
 NOISE_FOLDER = '_background_noise_'
-
-DEFAULT_CONFIG = {
-    # data
-    'data': 'data/keywords',
-    'keywords': None,           # required: list of keyword folder names
-    'silence': True,
-    'unknown': True,
-    'validation_fraction': 0.1,
-    'test_fraction': 0.1,
-    'silence_clips': None,      # silence clips per validation/test split; default: median keyword count
-    # training
-    'epochs': 100,
-    'batch_size': 128,
-    'clips_per_class': None,    # clips per class per epoch; default: the largest keyword class
-    'model': None,              # None: tenn_recurrent_sc12; or 'module:function(num_classes)'
-    'seed': 42,
-    'augmentations': [],
-}
-
-
-def load_config(path):
-    """Read a YAML training config, check it, and fill in the defaults."""
-    import yaml
-    with open(path) as f:
-        user = yaml.safe_load(f) or {}
-    unknown = set(user) - set(DEFAULT_CONFIG)
-    if unknown:
-        raise ValueError(f"{path}: unknown setting(s) {sorted(unknown)}. "
-                         f"Valid: {sorted(DEFAULT_CONFIG)}")
-    config = {**DEFAULT_CONFIG, **user}
-    if not config['keywords']:
-        raise ValueError(f"{path}: 'keywords' is required, e.g. keywords: [hello, stop]")
-    bad = [k for k in config['keywords'] if not isinstance(k, str)]
-    if bad:
-        raise ValueError(f"{path}: keywords must be text, but {bad} were read as other types. YAML reads "
-                         "an unquoted yes, no, on, off, true or false as a boolean (and 1, 2 as numbers): "
-                         "quote them, e.g. keywords: ['yes', 'no', 'on', 'off']")
-    if len(set(config['keywords'])) != len(config['keywords']):
-        raise ValueError(f"{path}: 'keywords' has duplicates")
-    reserved = {'silence', 'unknown'} & set(config['keywords'])
-    if reserved:
-        raise ValueError(f"{path}: {sorted(reserved)} can't be keywords; use the silence/unknown settings")
-    if config['validation_fraction'] + config['test_fraction'] >= 1:
-        raise ValueError(f"{path}: validation_fraction + test_fraction must be below 1")
-    return config
-
 
 def read_wav(path, sample_rate=SAMPLE_RATE):
     """Read a WAV file as mono ``float32`` on the int16 scale, resampled to ``sample_rate``."""
@@ -134,7 +89,7 @@ def split_of(path, validation_fraction=0.1, test_fraction=0.1):
 
 @dataclass
 class KwsDataset:
-    """Clips as ``(X, y)`` per split: ``X`` is ``(N, 16384, 1)`` float32 on the int16 scale."""
+    """Clips as ``(X, y)`` per split: ``X`` is ``(N, window, 1)`` float32 on the int16 scale."""
     labels: list
     train: tuple
     validation: tuple
@@ -161,9 +116,9 @@ def _wav_files(folder):
     return sorted(p for p in pathlib.Path(folder).rglob('*') if p.suffix.lower() == '.wav')
 
 
-def _stack(clips, labels):
+def _stack(clips, labels, length=SAMPLE_LENGTH):
     if not clips:
-        return np.zeros((0, SAMPLE_LENGTH, 1), np.float32), np.zeros((0,), np.int64)
+        return np.zeros((0, length, 1), np.float32), np.zeros((0,), np.int64)
     return np.stack(clips)[..., np.newaxis], np.array(labels, dtype=np.int64)
 
 
@@ -252,7 +207,7 @@ def load_dataset(root, keywords, silence=True, unknown=True, validation_fraction
                 xs.append((recording[start:start + length] * volume).astype(np.float32))
                 ys.append(index['silence'])
 
-    data = {s: _stack(*clips[s]) for s in SPLITS}
+    data = {s: _stack(*clips[s], length=length) for s in SPLITS}
     for split in ('validation', 'test'):
         present = set(data[split][1].tolist())
         absent = [labels[i] for i in range(len(labels)) if i not in present]
@@ -271,7 +226,8 @@ def load_dataset_from_config(config, data_override=None):
         data_override or config['data'], config['keywords'], silence=config['silence'],
         unknown=config['unknown'], validation_fraction=config['validation_fraction'],
         test_fraction=config['test_fraction'], silence_clips=config['silence_clips'],
-        seed=config['seed'])
+        seed=config['seed'], sample_rate=config['audio']['sample_rate'],
+        length=config['audio']['window'])
 
 
 def balanced_indices(y, clips_per_class, rng):
@@ -341,6 +297,7 @@ def make_eval_dataset(X, y, batch_size=128):
 
 def calibration_samples(X, count=100, length=1024, seed=42):
     """Quantization calibration set: ``count`` segments of ``length`` samples as int16.
+    (Defaults are the config's ``quantization.calibration_samples`` and ``calibration_length``.)
 
     Each is cut from the middle of a random training clip, as the Speech Commands set
     was. Calibrate on audio that covers every class and the noise you expect.

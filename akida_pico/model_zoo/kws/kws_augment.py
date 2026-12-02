@@ -40,7 +40,10 @@ from fractions import Fraction
 import numpy as np
 from scipy import signal
 
-SAMPLE_RATE = 16000
+from kws_config import DEFAULT_CONFIG
+
+# Default only: the training script passes the config's audio.sample_rate.
+SAMPLE_RATE = DEFAULT_CONFIG['audio']['sample_rate']
 INT16_MIN, INT16_MAX = -32768.0, 32767.0
 
 AUGMENTATIONS = {}

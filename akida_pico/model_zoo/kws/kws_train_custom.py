@@ -16,12 +16,12 @@ Usage:
     python kws_train_custom.py -c kws_config.yaml -s models/kws_custom.h5
 
 See ``kws_config.yaml`` for the settings and the README for the folder layout. The model is
-``tenn_recurrent_sc12`` with one output per class, unless the config's ``model`` names your
-own ``module:function(num_classes)`` that returns an untrained keras model taking a
-``(16384, 1)`` input.
+the architecture the config's ``model`` section describes (a ``small``, ``base`` or ``large``
+preset, or your own channel widths) with one output per class, or your own: name a
+``module:function(num_classes, window)`` as ``model.builder`` and return an untrained keras
+model that takes a ``(window, 1)`` input.
 """
 import argparse
-import importlib
 import json
 import pathlib
 
@@ -35,14 +35,6 @@ from kws_custom_data import (calibration_samples, load_config, load_dataset_from
                              make_eval_dataset, make_train_dataset)
 from kws_eval import evaluate_kernelized
 from kws_model import build_kws_model
-
-
-def build_model(config, num_classes):
-    """The model named in the config, or the default KWS model, with ``num_classes`` outputs."""
-    if config['model'] is None:
-        return build_kws_model(num_classes)
-    module, function = config['model'].split(':', 1)
-    return getattr(importlib.import_module(module), function)(num_classes=num_classes)
 
 
 def sidecar(savemodel, suffix):
@@ -76,7 +68,8 @@ if __name__ == '__main__':
     if not len(data.validation[1]):
         raise SystemExit('The validation split is empty: add recordings or raise validation_fraction')
 
-    augment = build_pipeline(config['augmentations'], data.noise)
+    augment = build_pipeline(config['augmentations'], data.noise,
+                             sample_rate=config['audio']['sample_rate'])
     print(f'Augmentation: {augment if len(augment) else "none"}')
 
     train_ds, steps_per_epoch = make_train_dataset(
@@ -85,7 +78,7 @@ if __name__ == '__main__':
         augment=augment, seed=config['seed'])
     val_ds = make_eval_dataset(*data.validation, batch_size=batch_size)
 
-    model = build_model(config, data.num_classes)
+    model = build_kws_model(data.num_classes, config)
     compile_model(model, steps_per_epoch * epochs)
     train_model(model, train_ds, val_ds, steps_per_epoch, epochs)
 
@@ -96,7 +89,10 @@ if __name__ == '__main__':
     labels_path = sidecar(save_path, 'labels.json')
     labels_path.write_text(json.dumps(data.labels) + '\n')
     calibration_path = sidecar(save_path, 'calibration.npz')
-    np.savez(calibration_path, data=calibration_samples(data.train[0], seed=config['seed']))
+    q = config['quantization']
+    np.savez(calibration_path, data=calibration_samples(
+        data.train[0], count=q['calibration_samples'], length=q['calibration_length'],
+        seed=config['seed']))
     print(f'Saved {labels_path} and {calibration_path}')
 
     if len(data.test[1]):

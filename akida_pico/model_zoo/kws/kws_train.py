@@ -25,7 +25,7 @@ import tf_keras as keras
 from tf_keras.utils import set_random_seed
 from akida_models.tenn_recurrent.sc12_train import compile_model, train_model
 
-from kws_data import get_train_data
+from kws_data import TARGET_PER_CLASS, get_train_data
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Train the Pico KWS model on Speech Commands (12 classes)')
@@ -35,13 +35,16 @@ if __name__ == '__main__':
     parser.add_argument('-b', '--batch-size', type=int, default=128)
     parser.add_argument('-d', '--data', default=None,
                         help='TFDS data directory (default: ~/tensorflow_datasets)')
+    parser.add_argument('--target-per-class', type=int, default=TARGET_PER_CLASS,
+                        help='Clips drawn per class in each epoch (3,100 in the reference recipe)')
     parser.add_argument('--seed', type=int, default=42)
     args = parser.parse_args()
 
     set_random_seed(args.seed)
     model = keras.models.load_model(args.loadmodel, compile=False)
 
-    train_ds, val_ds, train_steps, _, _ = get_train_data(args.batch_size, args.data)
+    train_ds, val_ds, train_steps, _, _ = get_train_data(
+        args.batch_size, args.data, target_per_class=args.target_per_class)
     compile_model(model, train_steps * args.epochs)
     train_model(model, train_ds, val_ds, train_steps, args.epochs)
 

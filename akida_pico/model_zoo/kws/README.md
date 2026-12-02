@@ -101,21 +101,28 @@ audio): `conda install -c conda-forge ffmpeg`.
 
 Pico targets always-on **1-D** signals, and the model is built around that:
 
-- **Raw audio in.** There is no feature extraction, so the model sees int16 samples directly.
-  Keep the input on one global scale: do not normalise each clip to its own peak, because a
-  live microphone has no per-clip peak.
+The numbers below are the **defaults** of the pretrained model, set in
+[`kws_config.yaml`](kws_config.yaml), not limits of the hardware: see
+[Adapting it to your keywords](#adapting-it-to-your-keywords) for what you can change and what
+depends on what.
+
+- **Raw audio in.** There is no feature extraction, so the model sees int16 samples directly
+  (16 kHz by default). Keep the input on one global scale: do not normalise each clip to its own
+  peak, because a live microphone has no per-clip peak.
 - **Two forms of one network.** Training uses the *kernelized* form of each state-space (SSM)
-  block, which processes a whole 16,384-sample clip at once and trains efficiently. Pico runs
-  the equivalent *stateful* form, which takes 256 samples at a time and carries a small state
-  between calls, so memory and compute stay constant however long the stream runs. The
-  conversion (`convert_to_stateful`) is exact.
-- **Why 256 samples.** The model downsamples time by 256×, so 256 samples produce exactly one
-  output step. That is the smallest chunk that completes an output, and the source of the
-  16 ms decision period.
+  block, which processes a whole clip at once (a window of 16,384 samples by default) and trains
+  efficiently. Pico runs the equivalent *stateful* form, which takes one chunk at a time and
+  carries a small state between calls, so memory and compute stay constant however long the stream
+  runs. The conversion (`convert_to_stateful`) is exact.
+- **Where the 256-sample chunk comes from.** The chunk is how much the architecture downsamples
+  time: the product of the blocks' subsampling factors, 4 × 4 × 2 × 2 × 2 × 2 = 256. That many
+  samples produce exactly one output step, so it is the smallest chunk that completes an output and
+  the source of the 16 ms decision period (256 samples at 16 kHz). Change the
+  architecture's subsampling and the chunk changes with it.
 - **16-bit input.** Weights and activations are 8-bit, but the input stays 16-bit: 8 bits
   would discard most of the dynamic range of the audio.
-- **Per-clip scoring.** A clip's prediction is the argmax of the **mean of its 64 per-chunk
-  logit vectors**, not of the mean softmax probabilities.
+- **Per-clip scoring.** A clip's prediction is the argmax of the **mean of its per-chunk logit
+  vectors** (64 per clip here), not of the mean softmax probabilities.
 
 ## Dataset
 
@@ -138,10 +145,15 @@ pass the directory with `--data` / `-d` to any script.
 
 ### Calibration samples
 
-Quantization with `quantizeml` is calibrated on real audio: 100 segments of 1,024 samples,
-each cut from the middle of a training clip. The set used for the pretrained model is
-committed as `pretrained_models/sc12_calibration_batch100_1024samples.npz`.
-To build your own from your training data, for example for your own keywords:
+Quantization with `quantizeml` is calibrated on real audio cut from the middle of training clips.
+The set used for the pretrained model is 100 segments of 1,024 samples, committed as
+`pretrained_models/sc12_calibration_batch100_1024samples.npz`. When you train on your own
+recordings, `kws_train_custom.py` writes a calibration set from your training clips next to the
+model, 100 segments of **4,096** samples by default (the `calibration_samples` and
+`calibration_length` settings in the config's `quantization` section). Keep the segments long: on
+the demo model of the training notebook, 1,024-sample segments cost 16 to 23 points of accuracy at
+the quantized stage and 4,096-sample ones cost 1 to 3 (one model and a 100-clip test set, so treat
+the size of the gap as indicative). To build a set from the Speech Commands training data instead:
 
 ```bash
 tenn_sc12_train extract -m models/tenn_recurrent_sc12.h5 -s data/calibration.npz -ns 1024 -b 100
@@ -156,8 +168,8 @@ deployment audio.
 | Stage | Description |
 |---|---|
 | Full-precision | Float32 training of the kernelized model, from scratch (200 epochs) |
-| Stateful conversion | `convert_to_stateful(model, 256)`: same weights, 256-sample chunk interface; exact |
-| Quantization | `quantizeml` post-training quantization to 8-bit weights and activations with 16-bit input, calibrated on real samples; no QAT |
+| Stateful conversion | `convert_to_stateful(model, chunk)`: same weights, chunk interface (256 samples here); exact |
+| Quantization | `quantizeml` post-training quantization to 8-bit weights and activations with 16-bit input (the `quantization` section of the config), calibrated on real samples; no QAT |
 | Conversion to Akida | `cnn2snn convert` of the quantized model |
 | Mapping on Pico | `map(device, hw_only=True)`: expect 1 sequence and 1 `TNP_R` |
 
@@ -179,36 +191,67 @@ the float weights are stored.
 
 ## Usage
 
-### Notebook
+### Notebooks
 
-[kws_notebook_evaluation.ipynb](kws_notebook_evaluation.ipynb) takes the pretrained weights
-through stateful conversion, quantization, Akida conversion and Pico mapping, checks accuracy
-at each stage, and then streams audio through the model one chunk at a time, as it runs on
-Pico. Training is skipped (it takes 200 epochs); `kws_train.py` reproduces it.
+Two notebooks walk through the workflow step by step. Each explains what a step does and why, not
+only how to run it.
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Brainchip-Inc/brainchip_devhub/blob/main/akida_pico/model_zoo/kws/kws_notebook_evaluation.ipynb)
+- [kws_notebook_evaluation.ipynb](kws_notebook_evaluation.ipynb) takes the **pretrained weights**
+  through stateful conversion, quantization, Akida conversion and Pico mapping, checks accuracy
+  at each stage, and then streams audio through the model one chunk at a time, as it runs on
+  Pico. Training is skipped (it takes 200 epochs); `kws_train.py` reproduces it.
+
+  [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Brainchip-Inc/brainchip_devhub/blob/main/akida_pico/model_zoo/kws/kws_notebook_evaluation.ipynb)
+
+- [kws_notebook_training.ipynb](kws_notebook_training.ipynb) **trains a model on your
+  own keywords**: config, data and splits, augmentation, choosing a model that fits Pico, training,
+  and every conversion step with the accuracy after each. It runs on a small demo dataset cut from
+  Speech Commands, and works on your own folder of recordings after changing two settings.
+
+  [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Brainchip-Inc/brainchip_devhub/blob/main/akida_pico/model_zoo/kws/kws_notebook_training.ipynb)
 
 > **Note:** the hardware sections require a Pico FPGA platform, for example through Akida Cloud.
-> Without one, the notebook evaluates with the software simulator.
+> Without one, the notebooks use the software simulator.
 
 ### Script
 
-For straightforward reproduction of the results, run the full pipeline in one shot:
+For straightforward reproduction of the results, run the full pipeline in one shot. It is what the
+notebooks do, without the explanation:
 
 ```bash
 bash kws_train.sh [DATADIR]
 ```
 
 The optional `DATADIR` is the TensorFlow Datasets directory. Set `SKIP_TRAINING=1` to start
-from the pretrained weights instead of training for 200 epochs.
+from the pretrained weights instead of training for 200 epochs. `kws_train.py` also takes
+`--target-per-class` (clips per class in each epoch, 3,100 in the reference recipe), and the
+conversion step, `kws_convert.py`, takes the same config as the custom pipeline below.
 
 ## Adapting it to your keywords
 
 Keeping the architecture and changing only the output head keeps the hardware structure of
 this model. Measure the cycles per chunk after mapping, rather than assuming they match.
-BrainChip's [Customizing the Akida Pico KWS Model](https://github.com/Brainchip-Inc/pico_guide/blob/main/customer/Customizing_the_Akida_Pico_KWS_Model.md)
-guide covers the path: keyword set, data, fine-tuning, quantization, mapping and trigger logic.
-Your data decides the accuracy: the figures above do not transfer to other keywords or noise.
+The guide [Customizing the KWS model](docs/customizing_the_kws_model.md) covers the path: keyword
+set, data, training or fine-tuning, quantization, mapping and trigger logic, and explains which
+settings depend on which. Your data decides the accuracy: the figures above do not transfer to
+other keywords or noise.
+
+Everything you can change is in one file, [`kws_config.yaml`](kws_config.yaml), which the training,
+conversion and evaluation scripts all read. Its defaults are the pretrained model's, and none of
+them is a fixed requirement:
+
+| Section | You can set | Keep in mind |
+|---|---|---|
+| `audio` | the sample rate and the window length | the window is a power of two and a whole number of chunks; the sample rate sets how long a chunk lasts |
+| `model` | a preset (`small`, `base`), the channels, subsampling and coefficients of each block, or your own builder | the chunk is the product of the subsampling factors, and the mapped model has to fit one `TNP_R` |
+| `quantization` | weight and activation bits, input type, calibration set | keep the input at 16 bits for raw audio |
+| training | epochs, batch size, clips per class, seed, augmentations | the batch size the reference run used (128) needs a GPU with more than 11 GB |
+
+On the model size: the pretrained `base` model is already close to what one `TNP_R` can hold. In
+the software Pico mapper, wider versions of the same architecture from 55,000 parameters up (the
+pretrained model has 47,584) were rejected because the `TNP_R` ran out of memory, so check any
+architecture you define by mapping it before you train it for long (the training notebook shows
+how). The `small` preset is untested beyond mapping.
 
 ### Train on your own recordings
 
@@ -240,15 +283,18 @@ What differs from `kws_train.py`:
 - **Augmentation.** The `augmentations` list in the config applies speed, time shift, room echo,
   background noise and gain to training clips only. Add your own as `name: "module:factory"`
   (see `kws_augment.py`).
-- **Your own model.** Set `model: my_module:build_model` to a function that takes `num_classes`
-  and returns an untrained Keras model with a `(16384, 1)` input. Re-check the hardware mapping
-  if you change the architecture.
+- **Your own model.** Pick a `model.preset`, or set the blocks' `channels` and `subsampling`
+  yourself, or name your own function in `model.builder` (`my_module:build_model`), which takes
+  `num_classes` and `window` and returns an untrained Keras model with a `(window, 1)` input.
+  Re-check the hardware mapping if you change the architecture.
 - **Quantization.** Same post-training quantization as `kws_train.sh` (8-bit weights and
-  activations, 16-bit input), calibrated on clips from your training split.
+  activations, 16-bit input unless the config says otherwise), calibrated on clips from your
+  training split.
 
-Recordings can be any sample rate, mono or stereo; they are resampled to 16 kHz and fitted to the
-model's 16,384-sample window. Convert other formats first (`ffmpeg -i in.mp3 out.wav`). Check the licence of any
-recordings you add before redistributing them.
+Recordings can be any sample rate, mono or stereo; they are resampled to `audio.sample_rate`
+(16 kHz by default) and fitted to the `audio.window` (16,384 samples by default). Convert other
+formats first (`ffmpeg -i in.mp3 out.wav`). Check the licence of any recordings you add before
+redistributing them.
 
 To try the pipeline before recording anything, unpack the raw
 [Speech Commands v0.02 archive](https://download.tensorflow.org/data/speech_commands_v0.02.tar.gz)

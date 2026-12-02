@@ -11,10 +11,11 @@ The stage is picked from the file you load:
   * ``*_stateful_i8_w8_a8.h5``                  quantized stateful
   * ``*.fbz``                                   Akida model
 
-Stateful models are scored the way Pico runs them: the clip goes through one 256-sample
-chunk at a time with the state carried between chunks, giving 64 logit vectors per clip.
-The clip's prediction is the argmax of the **mean of those 64 logit vectors** (not of their
-softmax probabilities).
+Stateful models are scored the way Pico runs them: the clip goes through one chunk at a
+time (256 samples for the pretrained model; read from the model's input) with the state
+carried between chunks, giving one logit vector per chunk: 64 per clip for the pretrained
+model. The clip's prediction is the argmax of the **mean of those logit vectors** (not of
+their softmax probabilities).
 
 An Akida model is evaluated in the software simulator unless you pass ``--hardware``, which
 runs it on the attached Pico FPGA.
@@ -33,6 +34,7 @@ import argparse
 import json
 import os
 import pathlib
+import re
 
 import numpy as np
 import tensorflow as tf
@@ -45,7 +47,7 @@ from akida_models.tenn_recurrent.convert_recurrent import convert_to_stateful  #
 from quantizeml.layers import StatefulRecurrent, reset_states, update_batch_size
 from quantizeml.models.transforms.transforms_utils import get_layers_by_type
 
-from kws_data import CHUNK_SIZE, SAMPLE_LENGTH, load_split
+from kws_data import SAMPLE_LENGTH, load_split
 
 # quantizeml asserts on integer ranges while tracing; they are for debugging and slow
 # the evaluation down.
@@ -65,11 +67,13 @@ def evaluate_kernelized(model, X, y, batch_size=64):
     return float(np.mean(np.argmax(logits, axis=-1) == y))
 
 
-def evaluate_stateful(model, X, y, chunk=CHUNK_SIZE, batch_size=64):
+def evaluate_stateful(model, X, y, chunk=None, batch_size=64):
     """Score a stateful keras model (float or quantized), a batch of clips at a time.
 
-    The state is reset between batches, so every clip starts from a zero state.
+    The state is reset between batches, so every clip starts from a zero state. ``chunk`` is
+    the number of samples per call; by default it is read from the model's input.
     """
+    chunk = chunk or model.input_shape[1]
     model = update_batch_size(model, batch_size)
     run = tf.function(model)
     num_chunks = X.shape[1] // chunk
@@ -89,12 +93,14 @@ def evaluate_stateful(model, X, y, chunk=CHUNK_SIZE, batch_size=64):
     return correct / len(X)
 
 
-def evaluate_akida(model, X, y, chunk=CHUNK_SIZE):
+def evaluate_akida(model, X, y, chunk=None):
     """Score an Akida model, one clip at a time (batch size 1).
 
     Akida keeps the recurrent state inside the model, so the model is rebuilt from its layers
-    between clips to start each one from a zero state.
+    between clips to start each one from a zero state. ``chunk`` is the number of samples per
+    call; by default it is read from the model's input.
     """
+    chunk = chunk or model.input_shape[1]
     num_chunks = X.shape[1] // chunk
     correct = 0
     for i in tqdm(range(len(X)), desc='Evaluating Akida model'):
@@ -112,7 +118,7 @@ def metrics_key(path, hardware=False):
     stem = pathlib.Path(path).stem
     if path.endswith('.fbz'):
         return 'akida_hw_acc' if hardware else 'akida_acc'
-    if 'i8_w8_a8' in stem:
+    if re.search(r'_i\d+_w\d+_a\d+', stem):
         return 'quant_acc'
     if 'stateful' in stem:
         return 'stateful_acc'

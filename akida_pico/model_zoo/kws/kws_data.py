@@ -4,23 +4,32 @@ Speech Commands (12-class) data helpers for the Akida Pico KWS example.
 
 The dataset comes from TensorFlow Datasets (about 2 GB on the first run, cached
 afterwards in ``~/tensorflow_datasets`` or in the directory passed as ``data_path``).
-Clips are kept as **raw 16 kHz audio in the int16 range**: Pico has no FFT/MFCC front
-end, so there is no feature extraction here, only padding to a fixed window.
+Clips are kept as **raw audio in the int16 range**: Pico has no FFT/MFCC front end, so there
+is no feature extraction here, only padding to a fixed window.
 
-Window length: 16,384 samples (2^14, about 1.02 s). Streaming chunk: 256 samples, so one
-decision every 16 ms. The model downsamples time by 256x, so 256 samples is the smallest
-chunk that completes an output step.
+The audio format comes from ``kws_config.py`` (override it in your YAML config). Its defaults are
+the ones the pretrained model uses: 16 kHz audio, a window of 16,384 samples (2^14, about
+1.02 s) and a streaming chunk of 256 samples, so one decision every 16 ms. The chunk is the
+smallest step that completes an output, and it equals how much the model downsamples time. Speech
+Commands itself is recorded at 16 kHz, so the pretrained pipeline keeps that rate.
 """
 import numpy as np
 import tensorflow_datasets as tfds
+
+from kws_config import DEFAULT_CONFIG, chunk_size, default_config
 
 # TFDS label order for the 12-class task: 10 keywords, then silence and unknown.
 LABEL_NAMES = ['down', 'go', 'left', 'no', 'off', 'on', 'right', 'stop', 'up', 'yes',
                'silence', 'unknown']
 NUM_CLASSES = len(LABEL_NAMES)
-SAMPLE_RATE = 16000
-SAMPLE_LENGTH = 16384
-CHUNK_SIZE = 256
+
+# The defaults of the pretrained model, read from the config module. The functions below take
+# the values as arguments, so a custom config can pass its own.
+SAMPLE_RATE = DEFAULT_CONFIG['audio']['sample_rate']
+SAMPLE_LENGTH = DEFAULT_CONFIG['audio']['window']
+CHUNK_SIZE = chunk_size(default_config())
+# Clips drawn per class in each epoch of the reference recipe.
+TARGET_PER_CLASS = 3100
 
 
 def _pad(audio, length):
@@ -60,14 +69,16 @@ def get_calibration_samples(path):
     return np.load(path)['data']
 
 
-def get_train_data(batch_size=128, data_path=None, length=SAMPLE_LENGTH):
+def get_train_data(batch_size=128, data_path=None, length=SAMPLE_LENGTH,
+                   target_per_class=TARGET_PER_CLASS):
     """Datasets for float training, from the ``akida_models`` SC12 recipe.
 
-    Each epoch draws 3,100 clips per class: ``unknown`` is downsampled and ``silence`` is
-    upsampled, so the classes are balanced.
+    Each epoch draws ``target_per_class`` clips per class (3,100 in the reference recipe):
+    ``unknown`` is downsampled and ``silence`` is upsampled, so the classes are balanced.
 
     Returns:
         (train_ds, val_ds, train_steps, val_steps, segments_per_sample)
     """
     from akida_models.tenn_recurrent.sc12_train import get_data
-    return get_data(length, data_path, batch_size, timestep=length, target_per_class=3100)
+    return get_data(length, data_path, batch_size, timestep=length,
+                    target_per_class=target_per_class)

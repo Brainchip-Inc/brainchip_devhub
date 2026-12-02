@@ -4,7 +4,8 @@
 # End-to-end KWS pipeline for Akida Pico: build, train, convert to stateful, quantize,
 # convert to Akida, evaluate at every stage.
 #
-# Quantization is post-training (no QAT): 8-bit weights and activations, 16-bit input.
+# Quantization is post-training (no QAT): 8-bit weights and activations, 16-bit input (the
+# defaults of kws_config.py).
 # Calibration uses 100 segments of 1,024 samples; the committed file is used by default.
 #
 # Usage:
@@ -34,18 +35,15 @@ fi
 # 3. Float, kernelized
 python kws_eval.py -l models/tenn_recurrent_sc12.h5 $DATA_ARG $EVAL_ARGS
 
-# 4. Stateful conversion: exact, 256-sample chunks (writes *_stateful.h5 next to the input)
-tenn_sc12_train convert -m models/tenn_recurrent_sc12.h5 -ts 256 $DATA_ARG
+# 4-6. Stateful conversion (exact, 256-sample chunks), post-training quantization (8-bit weights
+# and activations, 16-bit input) and Akida conversion. The recipe is in kws_config.py: pass a
+# config with -c to change it.
+python kws_convert.py -l models/tenn_recurrent_sc12.h5 --calibration "$CALIB"
+
+# Evaluate every stage (the Akida model runs in the software simulator; add --hardware on a
+# machine with a Pico FPGA)
 python kws_eval.py -l models/tenn_recurrent_sc12_stateful.h5 $DATA_ARG $EVAL_ARGS
-
-# 5. Quantize: int16 input, 8-bit weights and activations (PTQ)
-quantizeml quantize -m models/tenn_recurrent_sc12_stateful.h5 -id int16 -w 8 -a 8 \
-    -s models/tenn_recurrent_sc12_stateful_i8_w8_a8.h5 \
-    --samples "$CALIB" -e 1 -bs 100
 python kws_eval.py -l models/tenn_recurrent_sc12_stateful_i8_w8_a8.h5 $DATA_ARG $EVAL_ARGS
-
-# 6. Convert to Akida and evaluate (simulator; add --hardware on a machine with a Pico FPGA)
-cnn2snn convert -m models/tenn_recurrent_sc12_stateful_i8_w8_a8.h5
 python kws_eval.py -l models/tenn_recurrent_sc12_stateful_i8_w8_a8.fbz $DATA_ARG $EVAL_ARGS
 
 # 7. Latency on the Pico FPGA (skipped when no device is attached)
