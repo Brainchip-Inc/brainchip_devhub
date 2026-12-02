@@ -20,7 +20,7 @@
 # # Keyword Spotting (KWS) on Akida Pico — Training on Your Own Keywords
 #
 # <p align="right">
-# Run Time: ~8 minutes on a GPU (an NVIDIA RTX 2080 Ti) / a step took about a second on a CPU in our test, so allow an hour or more there
+# Run Time: ~10 minutes on a GPU (an NVIDIA RTX 2080 Ti) / a step took about a second on a CPU in our test, so allow an hour or more there
 # </p>
 #
 # This notebook walks through the complete pipeline to train, quantize, convert, and evaluate a
@@ -73,8 +73,9 @@ from kws_augment import build_pipeline
 from kws_config import chunk_ms, chunk_size, load_config, stage_suffix
 from kws_custom_data import (calibration_samples, load_dataset_from_config,
                              make_eval_dataset, make_train_dataset)
-from kws_eval import evaluate_akida, evaluate_kernelized, evaluate_stateful
-from kws_model import build_kws_model, quantize_kws_model, to_akida, to_stateful
+from kws_eval import (predict_akida, predict_kernelized, predict_stateful, scores,
+                      mapping_summary)
+from kws_model import load_kws_model, build_kws_model, quantize_kws_model, to_akida, to_stateful
 
 # %% [markdown]
 # ## 1. Configure
@@ -270,7 +271,22 @@ plt.show()
 # The chain below is the same one the trained model goes through at the end: stateful conversion,
 # quantization, Akida conversion, mapping.
 #
-# **What to look for.** `1` sequence and `1 × TNP_R` in the mapped summary. If mapping raises an
+# **Pico's hardware limits.** The [Akida Pico capabilities](https://doc.brainchipinc.com/user_guide/hardware/pico.html)
+# page lists what the mapper accepts. For a model made of `StatefulRecurrent` layers like this one:
+#
+# - **At most 8 `StatefulRecurrent` layers.** The head counts: the pretrained model has six blocks
+#   plus the head, 7 of the 8, so you can add at most one more block.
+# - **Subsampling of at most 4 per layer**, and at most 256 output channels per layer.
+# - **The first layer takes 16-bit input up to 128 channels** (8-bit up to 256). Single-channel
+#   audio is far inside that.
+# - **A ReLU must be unbounded**, and only a `Dequantizer` (or `PicoPostProcessing`) may follow the
+#   last recurrent layer, as the last layer of the model. The model built here already follows both.
+# - **Memory.** On top of these, the mapper checks every layer's events, states, filters and time
+#   constants against the SRAM sizes of the device. That is the limit `base` is close to.
+#
+# `kws_config.py` does not check these for you, so the mapping below is where you find out.
+#
+# **What to look for.** `1` hardware sequence, `0` software sequences and `1 × TNP_R` in the mapping summary. If mapping raises an
 # error, the message says which memory ran out: make the model smaller.
 
 # %%
@@ -284,6 +300,7 @@ calibration = calibration_samples(data.train[0], count=q['calibration_samples'],
 untrained = to_akida(quantize_kws_model(to_stateful(model, config=config), calibration, config))
 untrained.map(akida.PicoIP(), hw_only=True)          # raises an error if it does not fit one TNP_R
 untrained.summary()
+print(mapping_summary(untrained))
 
 # %% [markdown]
 # ## 5. Train
@@ -306,30 +323,43 @@ untrained.summary()
 # a step took about a second on the CPU we tried, so use a GPU if you have one (Colab provides one).
 # Too few steps is a common reason for a from-scratch run that seems stuck: in our test, a tenth as
 # many steps left this demo at 19% accuracy, barely above the 17% of guessing among six classes.
+#
+# **Skipping training.** Set `TRAIN = False` in the next cell to reuse `models/kws_demo.h5`, saved at the
+# end of an earlier run, and go straight to evaluation and conversion. That is handy when you are only
+# changing the quantization settings: they do not affect training, so there is no need to wait for it
+# again.
 
 # %%
-train_ds, steps_per_epoch = make_train_dataset(
-    *data.train, batch_size=config['batch_size'],
-    clips_per_class=config['clips_per_class'] or data.default_clips_per_class(),
-    augment=augment, seed=config['seed'])
-val_ds = make_eval_dataset(*data.validation, batch_size=config['batch_size'])
+TRAIN = True      # False: reuse models/kws_demo.h5 from an earlier run instead of training
 
-compile_model(model, steps_per_epoch * config['epochs'])
-train_model(model, train_ds, val_ds, steps_per_epoch, config['epochs'])
+if TRAIN:
+    train_ds, steps_per_epoch = make_train_dataset(
+        *data.train, batch_size=config['batch_size'],
+        clips_per_class=config['clips_per_class'] or data.default_clips_per_class(),
+        augment=augment, seed=config['seed'])
+    val_ds = make_eval_dataset(*data.validation, batch_size=config['batch_size'])
+
+    compile_model(model, steps_per_epoch * config['epochs'])
+    train_model(model, train_ds, val_ds, steps_per_epoch, config['epochs'])
+else:
+    model = load_kws_model('models/kws_demo.h5', data.num_classes, config)
 
 # %% [markdown]
 # ## 6. Evaluate, convert and check every step
 #
 # From here the model goes through the same chain as in the
 # [evaluation notebook](kws_notebook_evaluation.ipynb), which explains each conversion in more
-# depth. Every stage is scored on the **test split**, so you can see where accuracy changes.
+# depth. Every stage is scored on the **test split**, so you can see where the score changes. Two numbers are
+# reported: **accuracy**, and **macro-F1**, the mean over classes of each class's F1 score. Accuracy counts
+# every clip equally, so with a dominant `unknown` class it can look fine while a keyword is missed;
+# macro-F1 gives each class the same weight, so a weak keyword pulls it down. Watch both.
 #
 # **Float, kernelized.** The training result, scored on the held-out test split.
 
 # %%
 X_test, y_test = data.test
-acc_kernelized = evaluate_kernelized(model, X_test, y_test, batch_size=config['batch_size'])
-print(f'float, kernelized: {acc_kernelized * 100:.2f}% on {len(y_test)} test clips')
+acc_kernelized, f1_kernelized = scores(y_test, predict_kernelized(model, X_test, batch_size=config['batch_size']))
+print(f'float, kernelized: {acc_kernelized * 100:.2f}% accuracy, macro-F1 {f1_kernelized:.3f}  ({len(y_test)} test clips)')
 
 # %% [markdown]
 # **Stateful.** The same weights in the chunk-at-a-time form that Pico runs. The chunk comes from the
@@ -339,8 +369,8 @@ print(f'float, kernelized: {acc_kernelized * 100:.2f}% on {len(y_test)} test cli
 # %%
 stateful = to_stateful(model, config=config)
 print('stateful input:', stateful.input_shape, ' output:', stateful.output_shape)
-acc_stateful = evaluate_stateful(stateful, X_test, y_test)
-print(f'float, stateful:   {acc_stateful * 100:.2f}%')
+acc_stateful, f1_stateful = scores(y_test, predict_stateful(stateful, X_test))
+print(f'float, stateful:   {acc_stateful * 100:.2f}% accuracy, macro-F1 {f1_stateful:.3f}')
 
 # %% [markdown]
 # **Quantization.** Post-training quantization with the recipe from the config, calibrated on audio
@@ -355,8 +385,8 @@ print(f'float, stateful:   {acc_stateful * 100:.2f}%')
 
 # %%
 quantized = quantize_kws_model(stateful, calibration, config)
-acc_quantized = evaluate_stateful(quantized, X_test, y_test)
-print(f'quantized:         {acc_quantized * 100:.2f}%')
+acc_quantized, f1_quantized = scores(y_test, predict_stateful(quantized, X_test))
+print(f'quantized:         {acc_quantized * 100:.2f}% accuracy, macro-F1 {f1_quantized:.3f}')
 
 # %% [markdown]
 # **Akida.** Convert, map on a software Pico (or the Pico FPGA if one is attached) and score it. The
@@ -367,8 +397,9 @@ device = akida.devices()[0] if akida.devices() else None
 model_akida = to_akida(quantized)
 mapped = to_akida(quantized, device or akida.PicoIP())
 mapped.summary()
-acc_akida = evaluate_akida(model_akida, X_test, y_test)
-print(f'Akida:             {acc_akida * 100:.2f}%')
+print(mapping_summary(model_akida))
+acc_akida, f1_akida = scores(y_test, predict_akida(model_akida, X_test))
+print(f'Akida:             {acc_akida * 100:.2f}% accuracy, macro-F1 {f1_akida:.3f}')
 
 # %% [markdown]
 # ### Reading the results
@@ -380,16 +411,20 @@ print(f'Akida:             {acc_akida * 100:.2f}%')
 # | Quantized | Close to the float result. A large drop points at the calibration data |
 # | Akida | Close to the quantized result. A large gap is a conversion or mapping problem |
 #
+# Macro-F1 follows accuracy when the classes are balanced. If it is clearly lower, some class is doing
+# much worse than the rest: look at which one before trusting the accuracy.
+#
 # On a test split this small (100 clips), a difference of a few clips is a point or more, so do not
 # read much into gaps between stages here. With a real test set of hundreds or thousands of clips the comparison
 # becomes meaningful. For a reference of what the pipeline gives on a full test set, see the
 # [README](README.md).
 
 # %%
-print(f'{"stage":<22}{"accuracy":>10}')
-for name, acc in [('float, kernelized', acc_kernelized), ('float, stateful', acc_stateful),
-                  ('quantized', acc_quantized), ('Akida', acc_akida)]:
-    print(f'{name:<22}{acc * 100:>9.2f}%')
+print(f'{"stage":<22}{"accuracy":>10}{"macro-F1":>10}')
+for name, acc, f1 in [('float, kernelized', acc_kernelized, f1_kernelized),
+                      ('float, stateful', acc_stateful, f1_stateful),
+                      ('quantized', acc_quantized, f1_quantized), ('Akida', acc_akida, f1_akida)]:
+    print(f'{name:<22}{acc * 100:>9.2f}%{f1:>10.3f}')
 
 # %% [markdown]
 # ## 7. Save what you need to deploy

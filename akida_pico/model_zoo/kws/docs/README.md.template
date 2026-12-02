@@ -198,15 +198,15 @@ only how to run it.
 
 - [kws_notebook_evaluation.ipynb](kws_notebook_evaluation.ipynb) takes the **pretrained weights**
   through stateful conversion, quantization, Akida conversion and Pico mapping, checks accuracy
-  at each stage, and then streams audio through the model one chunk at a time, as it runs on
+  and macro-F1 at each stage, and then streams audio through the model one chunk at a time, as it runs on
   Pico. Training is skipped (it takes 200 epochs); `kws_train.py` reproduces it.
 
   [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Brainchip-Inc/brainchip_devhub/blob/main/akida_pico/model_zoo/kws/kws_notebook_evaluation.ipynb)
 
 - [kws_notebook_training.ipynb](kws_notebook_training.ipynb) **trains a model on your
   own keywords**: config, data and splits, augmentation, choosing a model that fits Pico, training,
-  and every conversion step with the accuracy after each. It runs on a small demo dataset cut from
-  Speech Commands, and works on your own folder of recordings after changing two settings.
+  and every conversion step with the accuracy and macro-F1 after each. It runs on a small demo dataset
+  cut from Speech Commands (set `TRAIN = False` to reuse a trained demo model), and works on your own folder of recordings after changing two settings.
 
   [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Brainchip-Inc/brainchip_devhub/blob/main/akida_pico/model_zoo/kws/kws_notebook_training.ipynb)
 

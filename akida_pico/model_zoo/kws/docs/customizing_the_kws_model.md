@@ -3,7 +3,7 @@
 This guide shows how to adapt the Pico keyword spotting (KWS) example to your own keywords: choose
 the keyword set, prepare data, train or fine-tune, quantize, map to Pico and check the result. It
 is a short path through BrainChip's *Model Training & Fine-Tuning Guide* and *Model Development
-Guide*, which have the full detail ([pico_guide](https://github.com/Brainchip-Inc/pico_guide)).
+Guide*, which have the full detail (both are in [`akida_pico/docs`](../../../docs)).
 Every step here has a script or a notebook in this folder: the guide explains what each one does
 and why, so you can change it with confidence.
 
@@ -171,6 +171,21 @@ long:
 model_akida.map(akida.PicoIP(), hw_only=True)    # raises an error if it does not fit one TNP_R
 ```
 
+Memory is not the only limit. The [Akida Pico capabilities](https://doc.brainchipinc.com/user_guide/hardware/pico.html)
+page lists the structural ones, and `kws_config.py` does not check them for you:
+
+- At most **8** `StatefulRecurrent` layers. The head counts: the pretrained model has six blocks
+  plus the head, so 7 of 8, and you can add at most one more block.
+- Subsampling of at most **4** per layer, and at most 256 output channels per layer.
+- A first layer with 16-bit input takes up to 128 channels (8-bit up to 256). Single-channel audio
+  is far inside that.
+- A ReLU must be unbounded, and only a `Dequantizer` (or `PicoPostProcessing`) may follow the last
+  recurrent layer, as the last layer of the model. If you bring your own builder, keep to that.
+
+`mapping_summary` in `kws_eval.py` reports where a model ends up after mapping on the software Pico:
+the number of hardware and software sequences (you want `0` software ones), the program size and the
+processing elements used. The pretrained model gives one hardware sequence on one `TNP_R`.
+
 ## 4. Convert, calibrate and quantize
 
 `kws_convert.py` does the three conversions and writes a file for each:
@@ -268,9 +283,9 @@ measured latency is in the README). Measure your customized model's cycles after
 
 ## Where to go next
 
-- The [Model Training & Fine-Tuning Guide](https://github.com/Brainchip-Inc/pico_guide/blob/main/customer/Akida_Pico_Model_Training_and_Fine-Tuning_Guide.md):
+- The [Model Training & Fine-Tuning Guide](../../../docs/Akida_Pico_Model_Training_and_Fine-Tuning_Guide.md):
   full data preparation, evaluation protocol, architecture changes and troubleshooting.
-- The [Model Development Guide](https://github.com/Brainchip-Inc/pico_guide/blob/main/customer/Akida_Pico_Model_Development_Guide.md):
+- The [Model Development Guide](../../../docs/Akida_Pico_Model_Development_Guide.md):
   hardware limits, validation at every stage, deployment and power measurement.
 - The [MetaTF documentation](https://doc.brainchipinc.com/index.html) and the
   [bc_cloud_pico](https://github.com/Brainchip-Inc/bc_cloud_pico) KWS notebook, which runs the

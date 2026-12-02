@@ -69,6 +69,19 @@ the FPGA, so no energy figures are reported for Pico yet.
 
 ---
 
+## Guides
+
+Longer reading that goes with the examples:
+
+- [Model Visual Guide](docs/Akida_Pico_Model_Visual_Guide.md): diagrams of the keyword spotting and
+  bearing fault models, block by block, in their kernelized and stateful forms.
+- [Model Development Guide](docs/Akida_Pico_Model_Development_Guide.md): the workflow, the
+  hardware limits, validation at every stage, deployment and power measurement.
+- [Model Training & Fine-Tuning Guide](docs/Akida_Pico_Model_Training_and_Fine-Tuning_Guide.md):
+  data preparation, the evaluation protocol, architecture changes and troubleshooting.
+
+---
+
 ## Model zoo
 
 Each task links to its example folder, where you'll find the full model card, the accuracy at

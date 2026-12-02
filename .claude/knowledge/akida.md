@@ -200,6 +200,26 @@ architectures). **(unconfirmed:** whether the Pico FPGA's `TNP_R` has the same l
 of the memory limits scales with channels or with state size; mapping the same models on the
 FPGA, or BrainChip engineering input, would settle both.)*
 
+**[Pico] Structural limits of the recurrent layers.** Besides the memory checks above, the
+[Akida Pico capabilities](https://doc.brainchipinc.com/user_guide/hardware/pico.html) page (MetaTF
+2.19.3) limits a model of `StatefulRecurrent` layers to:
+- at most 8 `StatefulRecurrent` layers;
+- only a `Dequantizer` or `PicoPostProcessing` after the last of them, as the last layer;
+- an unbounded ReLU, if the layer has one;
+- a first layer with 16-bit inputs of up to 128 channels (8-bit: up to 256), the packed input row
+  (channels × bits) filling a power-of-2 number of 32-bit words of at most 512 bytes. MetaTF does
+  not pad the channels for you;
+- subsampling of at most 4 and at most 256 output channels per layer, and the same number of
+  "stateful channels" in every layer (the page doesn't say which parameter that is);
+- 8, 28 or 32-bit outputs from the last recurrent layer.
+
+CNN2SNN and the simulator don't enforce them; they are checked when the model is mapped, on a real
+or virtual device. The pretrained KWS model has seven recurrent layers in its Akida form (six
+blocks and the head), so by the first rule one more block would still map. **(unconfirmed:** that
+an eight-layer model maps. Mapping one on `akida.PicoIP()` would confirm it.)
+*Source: the capabilities page above; layer count measured on the pretrained model
+(`akida_pico/model_zoo/kws`).*
+
 **[Pico] Calibrate recurrent models on long segments.** Post-training quantization of a stateful
 KWS model lost most of its accuracy when calibrated on short segments. The demo model of the
 Pico KWS training notebook (the `small` preset, 6 classes, float accuracy 76% on a 100-clip test
