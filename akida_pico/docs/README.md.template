@@ -71,17 +71,13 @@ the FPGA, so no energy figures are reported for Pico yet.
 
 ## Guides
 
-Longer reading that goes with the examples:
+Longer reading that goes with the examples, in the
+[`pico_guide`](https://github.com/Brainchip-Inc/pico_guide) repository:
 
-- [Model Visual Guide](docs/Akida_Pico_Model_Visual_Guide.md): diagrams of the keyword spotting and
-  bearing fault models, block by block, in their kernelized and stateful forms.
-- [Model Development Guide](docs/Akida_Pico_Model_Development_Guide.md): the workflow, the
-  hardware limits, validation at every stage, deployment and power measurement.
-- [Model Training & Fine-Tuning Guide](docs/Akida_Pico_Model_Training_and_Fine-Tuning_Guide.md):
+- [Model Development Guide](https://github.com/Brainchip-Inc/pico_guide/blob/main/customer/Akida_Pico_Model_Development_Guide.md):
+  the workflow, the hardware limits, validation at every stage, deployment and power measurement.
+- [Model Training & Fine-Tuning Guide](https://github.com/Brainchip-Inc/pico_guide/blob/main/customer/Akida_Pico_Model_Training_and_Fine-Tuning_Guide.md):
   data preparation, the evaluation protocol, architecture changes and troubleshooting.
-- [Customizing the KWS Model](docs/Customizing_the_Akida_Pico_KWS_Model.md): a short path through the
-  two guides above for your own keywords. The [kws example's version](model_zoo/kws/docs/customizing_the_kws_model.md)
-  is tied to the scripts and notebooks in this repo.
 
 ---
 

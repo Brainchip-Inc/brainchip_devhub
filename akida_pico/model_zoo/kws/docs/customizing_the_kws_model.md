@@ -3,7 +3,7 @@
 This guide shows how to adapt the Pico keyword spotting (KWS) example to your own keywords: choose
 the keyword set, prepare data, train or fine-tune, quantize, map to Pico and check the result. It
 is a short path through BrainChip's *Model Training & Fine-Tuning Guide* and *Model Development
-Guide*, which have the full detail (both are in [`akida_pico/docs`](../../../docs)).
+Guide*, which have the full detail ([pico_guide](https://github.com/Brainchip-Inc/pico_guide)).
 Every step here has a script or a notebook in this folder: the guide explains what each one does
 and why, so you can change it with confidence.
 
@@ -283,9 +283,9 @@ measured latency is in the README). Measure your customized model's cycles after
 
 ## Where to go next
 
-- The [Model Training & Fine-Tuning Guide](../../../docs/Akida_Pico_Model_Training_and_Fine-Tuning_Guide.md):
+- The [Model Training & Fine-Tuning Guide](https://github.com/Brainchip-Inc/pico_guide/blob/main/customer/Akida_Pico_Model_Training_and_Fine-Tuning_Guide.md):
   full data preparation, evaluation protocol, architecture changes and troubleshooting.
-- The [Model Development Guide](../../../docs/Akida_Pico_Model_Development_Guide.md):
+- The [Model Development Guide](https://github.com/Brainchip-Inc/pico_guide/blob/main/customer/Akida_Pico_Model_Development_Guide.md):
   hardware limits, validation at every stage, deployment and power measurement.
 - The [MetaTF documentation](https://doc.brainchipinc.com/index.html) and the
   [bc_cloud_pico](https://github.com/Brainchip-Inc/bc_cloud_pico) KWS notebook, which runs the
