@@ -20,7 +20,7 @@
 # # Keyword Spotting (KWS) on Akida Pico — Training on Your Own Keywords
 #
 # <p align="right">
-# Run Time: ~20 minutes on a GPU (an NVIDIA RTX 2080 Ti), mostly training; set `TRAIN = False` to skip it / many hours on a CPU
+# Run Time: ~80 minutes on a GPU (an NVIDIA RTX 2080 Ti), about an hour of it training: set `TRAIN = False` to skip it, or `epochs: 30` for ~30 minutes / most of a day on a CPU
 # </p>
 #
 # This notebook walks through the complete pipeline to train, quantize, convert, and evaluate a
@@ -41,14 +41,14 @@
 # 6. Convert it to the **stateful** form, **quantize** it (8-bit weights and activations, 16-bit
 #    input) and convert it to **Akida**, checking the accuracy after each step.
 #
-# **What the demo trains.** The `base` model (the pretrained architecture) for 30 epochs on every
-# clip of the four keywords, which is a few thousand of each, and it reaches about 92% on its own
-# held-out test split. That is close to what the full 12-class pretrained model reaches
-# (see the [README](README.md)), but with four keywords, so the number is not comparable with it.
-# **The amount of data matters more than the model size**: see the note in step 5. To use your own
+# **What the demo trains.** The `base` model (the pretrained architecture) for 100 epochs on every
+# clip of the four keywords (a few thousand of each) and 200 clips of each other word. It is a
+# **6-class demo**, so its accuracy is **not comparable** with the pretrained 12-class model's, which
+# reaches about 95% on the Speech Commands test set (see the [README](README.md) and
+# [kws_notebook_evaluation.ipynb](kws_notebook_evaluation.ipynb)): the demo has less data, fewer
+# epochs, and a weaker `unknown` class. Step 5 shows what moves its accuracy. To use your own
 # recordings, change the `data` and `keywords` settings in the config below and skip the demo-data
-# cell. For the same steps on the pretrained 12-class model, including the streaming loop, see
-# [kws_notebook_evaluation.ipynb](kws_notebook_evaluation.ipynb).
+# cell.
 
 # %%
 # Colab-only setup. Local users: ignore this cell — it does nothing for you.
@@ -115,7 +115,7 @@ CONFIG_PATH.parent.mkdir(exist_ok=True)
 CONFIG_PATH.write_text(f"""
 data: {DEMO_DATA}
 keywords: ['yes', 'no', 'up', 'down']     # quote yes/no: YAML would read them as booleans
-epochs: 30                                 # about 600 steps each
+epochs: 100                                # about 600 steps each; 30 takes a third of the time
 batch_size: 32
 model:
   preset: base                             # small | base, or set channels yourself
@@ -149,7 +149,7 @@ print(f"quantization: {config['quantization']['weight_bits']}-bit weights, "
 #
 # **Getting demo data.** The next cell downloads the Speech Commands v0.02 archive (about 2.3 GB,
 # [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) and copies a small subset into that
-# layout: every clip of each keyword, up to 40 clips of each other word as `unknown`, and the
+# layout: every clip of each keyword, up to 200 clips of each other word as `unknown`, and the
 # background-noise recordings. **Skip this cell if you have your own folder.**
 
 # %%
@@ -158,7 +158,7 @@ import urllib.request
 
 URL = 'https://download.tensorflow.org/data/speech_commands_v0.02.tar.gz'
 ARCHIVE = pathlib.Path('data/speech_commands_v0.02.tar.gz')
-PER_KEYWORD, PER_OTHER_WORD = None, 40       # None: keep every clip of a keyword
+PER_KEYWORD, PER_OTHER_WORD = None, 200      # None: keep every clip of a keyword
 
 kept = {}
 if not pathlib.Path(DEMO_DATA).exists():
@@ -200,7 +200,7 @@ print(dict(sorted(kept.items())) if kept else f'{DEMO_DATA} already there')
 # upsamples the small ones.
 #
 # **What to look for.** Every class present in every split, and counts that are not wildly uneven.
-# The test split of this demo is small, so its accuracy carries several points of uncertainty.
+# The test split of this demo has about 2,000 clips, so its accuracy carries an uncertainty of about a point.
 
 # %%
 set_random_seed(config['seed'])
@@ -325,16 +325,21 @@ print(mapping_summary(untrained))
 # keeps improving while validation does not, the model is memorising your clips: add data or
 # augmentation.
 #
-# **How long it takes.** This demo is about 18,000 training steps: roughly 20 minutes on a GPU. On a
-# CPU allow many hours (a step took about a second in our test of a smaller demo), so use a GPU if
-# you have one (Colab provides one).
+# **How long it takes.** This demo is about 60,000 training steps: roughly an hour on a GPU (an RTX
+# 2080 Ti). On a CPU allow most of a day (a step took about a second in our test of a smaller demo), so
+# use a GPU if you have one (Colab provides one). For a shorter run set `epochs: 30` in the config: about
+# 30 minutes, and about 2.5 points less accurate (see below).
 #
-# **More data beats a bigger model.** We trained this recipe on the same four keywords with different
-# amounts of data, each scored on its own held-out test split: 250 clips per keyword reached 76%,
-# 1,000 reached 88%, and every clip (about 3,200 each, what this notebook uses) reached 92 to 93%. At 1,000 clips
-# per keyword the `small` and `base` models scored 87% and 88%, which is within the noise of
-# a 501-clip test set. If your accuracy is low, record or collect more data before making the
-# model larger.
+# **What moves the accuracy.** We trained this recipe on the same four keywords and scored every
+# variant on one shared test split, where `unknown` is a sixth of the clips (float model, whole
+# clips): 30 epochs with 40 clips of each other word scored 88.5%; 200 clips of each other word,
+# 89.1%; 100 epochs instead of 30, 90.2%; both, 91.6% (the setting used here). The run saved in
+# this notebook scored 93.7% at those settings: it draws a different sample of other-word clips, and
+# that choice alone moved the score by about two points. The amount of data per keyword mattered more: 250,
+# 1,000 and every clip (about 3,200 each) per keyword scored 76%, 88% and 92 to 93%, each on its
+# own test split. The `small` and `base` models scored alike at 1,000 clips. If your accuracy is low,
+# collect more and more varied data (above all for `unknown`) and train for longer before making
+# the model larger. Each figure is one run, so differences of a point are within the noise.
 #
 # **Skipping training.** Set `TRAIN = False` in the next cell to reuse `models/kws_demo.h5`, saved at the
 # end of an earlier run of this notebook, and go straight to evaluation and conversion. That is handy
@@ -394,9 +399,9 @@ print(f'float, stateful:   {acc_stateful * 100:.2f}% accuracy, macro-F1 {f1_stat
 # expect: a large drop here usually means it does not.
 #
 # **Calibration segments.** The config cuts 100 segments of 4,096 samples. The model is recurrent,
-# and on an earlier, weakly trained version of this demo (76% float), segments of 1,024 samples (what
-# the pretrained model's committed set uses) cut the quantized accuracy to between 53% and 60%. On the
-# demo as trained here, 1,024 and 4,096 samples both gave the same quantized accuracy (92.3%). So long
+# and on an early, weakly trained version of this demo (76% float), segments of 1,024 samples (what
+# the pretrained model's committed set uses) cut the quantized accuracy to between 53% and 60%. On a
+# later, well-trained version, 1,024 and 4,096 samples gave the same quantized accuracy. So long
 # segments are cheap insurance, not a requirement. That was one model each, so check the quantized
 # accuracy of yours.
 
@@ -431,9 +436,10 @@ print(f'Akida:             {acc_akida * 100:.2f}% accuracy, macro-F1 {f1_akida:.
 # Macro-F1 follows accuracy when the classes are balanced. If it is clearly lower, some class is doing
 # much worse than the rest: look at which one before trusting the accuracy.
 #
-# In this demo the macro-F1 is clearly below the accuracy, so some class is doing much worse than the
-# rest. The per-class report below shows which one. For a reference of what the pipeline gives on a
-# full test set, see the [README](README.md).
+# Here the macro-F1 follows the accuracy, because the test split has about the same number of clips
+# of each of the six classes. If yours were clearly lower, some class would be doing much worse than
+# the rest. The per-class report below shows where the remaining errors are. For a reference of what
+# the pipeline gives on the full 12-class test set, see the [README](README.md).
 
 # %%
 print(f'{"stage":<22}{"accuracy":>10}{"macro-F1":>10}')
@@ -444,7 +450,7 @@ for name, acc, f1 in [('float, kernelized', acc_kernelized, f1_kernelized),
 
 # %% [markdown]
 # **Which class is weak?** The per-class report of the float model on the test split. Expect the
-# keywords and `silence` to score well and `unknown` to score much lower: the demo keeps only 40
+# keywords and `silence` to score well and `unknown` to score lower: the demo keeps only 200
 # clips of each other word, so the model has heard little of what "not a keyword" sounds like, and
 # it is the class that is easiest to confuse with a keyword. More varied non-keyword speech in
 # `unknown` is what improves it, and it is the first thing to check when macro-F1 lags accuracy.

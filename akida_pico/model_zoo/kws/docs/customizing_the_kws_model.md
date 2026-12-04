@@ -218,8 +218,8 @@ data.
 segments from each class, `unknown` and `silence` included, so each kind of audio sets the
 activation ranges equally. The config's default is segments of 4,096 samples (the zoo model's
 committed set uses 1,024). On a weakly trained demo model, a float accuracy of 76% fell to 53 to
-60% with 1,024-sample segments and stayed at 73 to 75% with 4,096 or more. On the demo trained on
-all of its keyword clips (92.9% float) both lengths scored 92.3% after quantization. That is one
+60% with 1,024-sample segments and stayed at 73 to 75% with 4,096 or more. On a later version of the demo,
+trained on all of its keyword clips (92.9% float), both lengths scored 92.3% after quantization. That is one
 model each, so check the quantized accuracy on yours; we think the state of the recurrent layers
 needs time to build up to its normal range, but we have not tested that.
 

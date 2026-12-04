@@ -153,8 +153,8 @@ model, 100 segments of **4,096** samples by default (the `calibration_samples` a
 `calibration_length` settings in the config's `quantization` section). The segments come in
 equal numbers from every class, `unknown` and `silence` included. Longer segments are safer: on a
 weakly trained demo model 1,024-sample segments cost 16 to 23 points of accuracy at the quantized
-stage, while on the demo trained on all its keyword clips 1,024 and 4,096 samples both scored
-92.3% (one model each, so treat it as indicative). To build a set from the Speech Commands
+stage, while on a later version of the demo, trained on all its keyword clips, 1,024 and 4,096 samples
+both scored 92.3% (one model each, so treat it as indicative). To build a set from the Speech Commands
 training data instead:
 
 ```bash
