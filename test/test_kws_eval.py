@@ -17,11 +17,11 @@ def test_perfect_predictions_score_one():
     assert kws_eval.scores(y, y) == (1.0, 1.0)
 
 
-def test_macro_f1_is_the_mean_of_the_class_f1_scores():
+def test_scores_macro_f1_is_the_mean_of_the_class_f1_scores():
     y = np.array([0, 0, 1, 1, 2, 2])
     predictions = np.array([0, 1, 1, 1, 2, 0])
     # class 0: tp 1, fp 1, fn 1 -> 1/2; class 1: tp 2, fp 1, fn 0 -> 4/5; class 2: tp 1, fp 0, fn 1 -> 2/3
-    assert kws_eval.macro_f1(y, predictions) == pytest.approx((1 / 2 + 4 / 5 + 2 / 3) / 3)
+    assert kws_eval.scores(y, predictions)[1] == pytest.approx((1 / 2 + 4 / 5 + 2 / 3) / 3)
 
 
 def test_macro_f1_exposes_a_missed_minority_class():
@@ -35,4 +35,4 @@ def test_macro_f1_exposes_a_missed_minority_class():
 
 def test_macro_f1_ignores_classes_absent_from_labels_and_predictions():
     y = np.array([0, 0, 3, 3])
-    assert kws_eval.macro_f1(y, y) == 1.0
+    assert kws_eval.scores(y, y)[1] == 1.0

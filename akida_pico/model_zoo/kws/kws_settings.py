@@ -1,10 +1,11 @@
 # Copyright 2026 Brainchip Holdings Ltd.  Apache 2.0 License
 """
-Settings for the Pico KWS pipeline: defaults, validation and the model presets.
+Loads and checks the settings of the Pico KWS pipeline: the audio format, the architecture, the
+quantization recipe and the training settings.
 
-Everything the pipeline treats as a number you may want to change lives here or in the YAML
-file that overrides it (``kws_config.yaml``): the audio format, the architecture, the
-quantization recipe and the training settings. Nothing in this module imports TensorFlow, so
+The values themselves are not in this file. Every default is in ``kws_defaults.yaml``, and your own
+YAML (``kws_config.yaml`` is the template) overrides any of them. This module reads both, merges them,
+checks the result and derives values such as the chunk size. Nothing in it imports TensorFlow, so
 it loads instantly and the config can be checked before a long run.
 
 The defaults reproduce the pretrained Speech Commands model (16 kHz audio, a 16,384-sample
@@ -30,64 +31,27 @@ Use :func:`load_config` to read and check a YAML file, and :func:`chunk_size` an
 """
 import copy
 import math
+import pathlib
 
-# Model presets: the channel width of each of the SSM blocks, and by how much each one downsamples
-# time. ``base`` is the architecture of the pretrained model. ``small`` halves its widths; it was
-# not trained or benchmarked for this example, so measure it on your data and map it on Pico before
-# relying on it. There is no larger preset on purpose: the ``base`` model already sits close to
-# what one ``TNP_R`` can hold. In the software Pico mapper, models from 55k parameters up (base is
-# 47.6k) were rejected for exceeding the TNP_R's TSRAM (see the README).
-ARCHITECTURES = {
-    'small': {'channels': [8, 16, 16, 32, 48, 64], 'subsampling': [4, 4, 2, 2, 2, 2],
-              'num_coeffs': 32, 'dropout': 0.1},
-    'base': {'channels': [8, 16, 32, 64, 96, 128], 'subsampling': [4, 4, 2, 2, 2, 2],
-             'num_coeffs': 32, 'dropout': 0.1},
-}
+import yaml
 
-DEFAULT_CONFIG = {
-    # --- data
-    'data': 'data/keywords',
-    'keywords': None,           # required for your own data: list of keyword folder names
-    'silence': True,
-    'unknown': True,
-    'validation_fraction': 0.1,
-    'test_fraction': 0.1,
-    'silence_clips': None,      # silence clips per validation/test split; default: median keyword count
-    # --- audio
-    'audio': {
-        'sample_rate': 16000,   # Hz: recordings are resampled to this
-        'window': 16384,        # samples per training clip: a power of two, a whole number of chunks
-    },
-    # --- model: a preset, optionally with any of its fields overridden, or your own builder
-    'model': {
-        'preset': 'base',       # small | base
-        'channels': None,       # output channels of each SSM block
-        'subsampling': None,    # time downsampling of each block; the product is the chunk size
-        'num_coeffs': None,     # SSM embedding coefficients per block
-        'dropout': None,        # SpatialDropout1D rate after each block
-        'builder': None,        # 'module:function': your own function(num_classes, window)
-    },
-    # --- training
-    'epochs': 100,
-    'batch_size': 128,
-    'clips_per_class': None,    # clips per class per epoch; default: the largest keyword class
-    'seed': 42,
-    'augmentations': [],
-    # --- quantization (post-training)
-    'quantization': {
-        'weight_bits': 8,
-        'activation_bits': 8,
-        'input_dtype': 'int16',     # the model reads raw audio: 8 bits would discard its range
-        'calibration_samples': 100,     # segments cut from the training clips
-        # Samples in each calibration segment. The pretrained model's committed set uses 1,024, but
-        # for models you train yourself use at least 4,096: on the demo model of the training
-        # notebook, 1,024-sample segments cost 16 to 23 points of accuracy at the quantized stage and
-        # 4,096-sample ones cost 1 to 3.
-        'calibration_length': 4096,
-        'batch_size': 100,          # calibration batch size
-        'epochs': 1,                # calibration passes over the samples
-    },
-}
+DEFAULTS_PATH = pathlib.Path(__file__).with_name('kws_defaults.yaml')
+
+
+def _load_defaults(path=DEFAULTS_PATH):
+    with open(path) as f:
+        return yaml.safe_load(f)
+
+
+_DEFAULTS = _load_defaults()
+# The model presets: the channel width of each SSM block, and by how much each one downsamples time.
+ARCHITECTURES = _DEFAULTS.pop('presets')
+# The pretrained Speech Commands model's labels and recipe (kws_train.py), and the latency
+# benchmark's settings (kws_benchmark.py). They are not part of a user config.
+REFERENCE = _DEFAULTS.pop('reference')
+BENCHMARK = _DEFAULTS.pop('benchmark')
+# Everything a config file can set, with its default.
+DEFAULT_CONFIG = _DEFAULTS
 
 SECTIONS = ('audio', 'model', 'quantization')
 INPUT_DTYPES = ('int8', 'int16')
@@ -127,7 +91,6 @@ def load_config(path=None, require_keywords=True):
     where = str(path) if path else 'config'
     user = {}
     if path:
-        import yaml
         with open(path) as f:
             user = yaml.safe_load(f) or {}
     config = _merge(DEFAULT_CONFIG, user, where)

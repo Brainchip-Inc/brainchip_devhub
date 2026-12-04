@@ -27,13 +27,13 @@ import numpy as np
 import akida
 
 from kws_data import CHUNK_SIZE, SAMPLE_RATE, load_split
+from kws_settings import BENCHMARK
 
-# Clock of the Pico FPGA reference platform.
-FPGA_CLOCK_HZ = 50e6
+# Both are set in kws_defaults.yaml, under ``benchmark``.
+FPGA_CLOCK_HZ = BENCHMARK['fpga_clock_hz']      # clock of the Pico FPGA reference platform
+NUM_FRAMES = BENCHMARK['num_frames']            # chunks run through the model
 # The period between chunks in real-time streaming.
 CHUNK_PERIOD_MS = CHUNK_SIZE / SAMPLE_RATE * 1000
-
-NUM_FRAMES = 1000
 
 
 if __name__ == '__main__':

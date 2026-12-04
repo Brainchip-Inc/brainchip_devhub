@@ -28,6 +28,7 @@ def pipeline(name, noise=None, **params):
 
 @pytest.mark.parametrize('name, params', [
     ('speed', {}), ('time_shift', {}), ('echo', {}), ('background_noise', {}), ('gain', {}),
+    ('shift_and_noise', {}), ('spectral_mask', {}),
 ])
 def test_builtin_augmentations_keep_length_dtype_and_range(name, params):
     noise = [np.random.default_rng(0).normal(0, 3000, 2 * SR).astype(np.float32)]
@@ -36,6 +37,22 @@ def test_builtin_augmentations_keep_length_dtype_and_range(name, params):
         out = augment(tone(), np.random.default_rng(seed))
         assert out.shape == (N,) and out.dtype == np.float32
         assert np.all(np.isfinite(out)) and np.abs(out).max() <= 32768
+
+
+def test_shift_and_noise_wraps_the_clip_round_and_adds_noise():
+    clean = pipeline('shift_and_noise', noise_std=0.0)(tone(), np.random.default_rng(3))
+    # a circular shift only reorders samples: no silence is inserted
+    assert np.allclose(np.sort(clean), np.sort(tone()), atol=1)
+    noisy = pipeline('shift_and_noise', max_shift=0, noise_std=0.01)(tone(), np.random.default_rng(3))
+    assert 0.5 * 0.01 * 32767 < np.std(noisy - tone()) < 1.5 * 0.01 * 32767
+
+
+def test_spectral_mask_without_masks_is_the_identity_and_with_masks_removes_energy():
+    identity = pipeline('spectral_mask', max_time_mask=0, max_freq_mask=0)(tone(), np.random.default_rng(0))
+    assert np.allclose(identity, tone(), atol=1)
+    masked = pipeline('spectral_mask', max_time_mask=20, max_freq_mask=0)
+    energies = [np.sum(masked(tone(), np.random.default_rng(i)) ** 2) for i in range(10)]
+    assert min(energies) < 0.95 * np.sum(tone() ** 2)
 
 
 def test_same_seed_gives_same_output():
@@ -277,9 +294,27 @@ def test_train_stream_needs_at_least_one_batch():
 def test_calibration_samples_are_int16_segments_from_the_middle():
     X = np.zeros((10, 2048, 1), np.float32)
     X[:, 1024:1124, 0] = 123
-    samples = kcd.calibration_samples(X, count=5, length=512)
-    assert samples.dtype == np.int16 and samples.shape == (5, 512, 1)
+    samples = kcd.calibration_samples(X, np.arange(10) % 2, count=6, length=512)
+    assert samples.dtype == np.int16 and samples.shape == (6, 512, 1)
     assert samples[:, :100].min() == 123 and samples[:, 100:].max() == 0
+
+
+def test_calibration_samples_take_the_same_number_from_every_class():
+    # Class 2 ("unknown") is 90% of the clips; each clip's value says which class it is from.
+    y = np.array([0] * 5 + [1] * 5 + [2] * 90)
+    X = np.tile(y[:, None, None].astype(np.float32) + 1, (1, 2048, 1))
+    samples = kcd.calibration_samples(X, y, count=30, length=256)
+    assert np.bincount(samples[:, 0, 0] - 1, minlength=3).tolist() == [10, 10, 10]
+    # The shuffle mixes the classes, so any batch of the set sees all of them.
+    assert len(set(samples[:12, 0, 0])) == 3
+
+
+def test_calibration_samples_spread_a_remainder_and_repeat_small_classes():
+    y = np.array([0, 1, 1, 1, 1])                     # class 0 has one clip but needs 4
+    X = np.tile(y[:, None, None].astype(np.float32) + 1, (1, 2048, 1))
+    samples = kcd.calibration_samples(X, y, count=9, length=64)
+    counts = np.bincount(samples[:, 0, 0] - 1, minlength=2)
+    assert counts.sum() == 9 and sorted(counts) == [4, 5]
 
 
 # ----------------------------------------------------------------------- config

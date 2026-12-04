@@ -150,10 +150,12 @@ The set used for the pretrained model is 100 segments of 1,024 samples, committe
 `pretrained_models/sc12_calibration_batch100_1024samples.npz`. When you train on your own
 recordings, `kws_train_custom.py` writes a calibration set from your training clips next to the
 model, 100 segments of **4,096** samples by default (the `calibration_samples` and
-`calibration_length` settings in the config's `quantization` section). Keep the segments long: on
-the demo model of the training notebook, 1,024-sample segments cost 16 to 23 points of accuracy at
-the quantized stage and 4,096-sample ones cost 1 to 3 (one model and a 100-clip test set, so treat
-the size of the gap as indicative). To build a set from the Speech Commands training data instead:
+`calibration_length` settings in the config's `quantization` section). The segments come in
+equal numbers from every class, `unknown` and `silence` included. Longer segments are safer: on a
+weakly trained demo model 1,024-sample segments cost 16 to 23 points of accuracy at the quantized
+stage, while on the demo trained on all its keyword clips 1,024 and 4,096 samples both scored
+92.3% (one model each, so treat it as indicative). To build a set from the Speech Commands
+training data instead:
 
 ```bash
 tenn_sc12_train extract -m models/tenn_recurrent_sc12.h5 -s data/calibration.npz -ns 1024 -b 100

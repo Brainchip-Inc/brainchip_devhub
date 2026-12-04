@@ -234,14 +234,20 @@ split) quantized to:
 | 500 × 4,096, random position | 75 % |
 | 100 whole 16,384-sample clips | 75 % |
 
-So the length of the segments mattered, and their number and position did not. The pretrained
-model's committed set uses 1,024-sample segments and quantizes with a 0.4-point loss (500-clip
-subset), so this is not true of every model. The KWS custom pipeline now defaults to 4,096.
-*Source: measured, one model and one seed, `akida_pico/model_zoo/kws` (`kws_notebook_training`,
-`quantization.calibration_length`). **(unconfirmed:** why. We think the recurrent state needs
-time to build up to its normal range, so short segments never show quantization the activations
-of a full clip; checking the activation ranges per segment length, or repeating this on other
-models and seeds, would settle it.)*
+So on that model the length of the segments mattered, and their number and position did not.
+That model was under-trained, though (76 % float, 250 clips per keyword). On the same demo
+retrained on every clip of its four keywords (92.9 % float, 1,762 test clips), 100 segments of
+1,024 samples and of 4,096 both gave **92.3 %** after quantization, and the pretrained model's
+committed 1,024-sample set loses only 0.4 points. So short segments are not a general problem:
+the loss showed on a weakly trained model. The KWS custom pipeline still defaults to 4,096 as
+cheap insurance. Calibration segments are also taken in equal numbers from every class, `unknown`
+and `silence` included; that made no measurable difference on the retrained demo (92.1 % against
+92.3 % with random clips, four clips out of 1,762).
+*Source: measured, one model per row and one seed, `akida_pico/model_zoo/kws`
+(`kws_notebook_training`, `quantization.calibration_length`), December 2026. **(unconfirmed:**
+why short segments hurt the weak model. We think the recurrent state needs time to build up to
+its normal range; checking the activation ranges per segment length, or repeating this on other
+under-trained models and seeds, would settle it.)*
 
 **Not yet recorded (unconfirmed; BrainChip engineering input would settle each):**
 how many `TNP_R` the FPGA has, and how a `TNP_R` relates to an Akida 2 NP; whether Pico has a

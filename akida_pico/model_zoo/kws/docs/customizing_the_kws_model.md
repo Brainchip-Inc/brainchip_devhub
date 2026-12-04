@@ -172,7 +172,7 @@ model_akida.map(akida.PicoIP(), hw_only=True)    # raises an error if it does no
 ```
 
 Memory is not the only limit. The [Akida Pico capabilities](https://doc.brainchipinc.com/user_guide/hardware/pico.html)
-page lists the structural ones, and `kws_config.py` does not check them for you:
+page lists the structural ones, and `kws_settings.py` does not check them for you:
 
 - At most **8** `StatefulRecurrent` layers. The head counts: the pretrained model has six blocks
   plus the head, so 7 of 8, and you can add at most one more block.
@@ -199,7 +199,7 @@ In Python, the same steps are:
 
 ```python
 import numpy as np
-from kws_config import load_config
+from kws_settings import load_config
 from kws_model import to_stateful, quantize_kws_model
 
 config = load_config("kws_config.yaml")
@@ -214,13 +214,14 @@ Calibrate on your own data, covering every keyword, `silence` and `unknown`, and
 conditions you expect. The calibration file committed for the zoo model does not represent your
 data.
 
-**Use long calibration segments.** The model is recurrent, and the config's default is segments of
-4,096 samples (the zoo model's committed set uses 1,024). On the demo model of the training
-notebook, a float accuracy of 76% fell to 53 to 60% with 1,024-sample segments, whether you used
-100 or 500 of them or cut them from the middle or anywhere in the clip, and stayed at 73 to 75%
-with segments of 4,096 samples or more, up to whole clips. That is one small model and a 100-clip test
-set, so check the quantized accuracy on yours; we think the state of the recurrent layers needs time
-to build up to its normal range, but we have not tested that.
+**Calibrate on every class, and prefer long segments.** The calibration set takes the same number of
+segments from each class, `unknown` and `silence` included, so each kind of audio sets the
+activation ranges equally. The config's default is segments of 4,096 samples (the zoo model's
+committed set uses 1,024). On a weakly trained demo model, a float accuracy of 76% fell to 53 to
+60% with 1,024-sample segments and stayed at 73 to 75% with 4,096 or more. On the demo trained on
+all of its keyword clips (92.9% float) both lengths scored 92.3% after quantization. That is one
+model each, so check the quantized accuracy on yours; we think the state of the recurrent layers
+needs time to build up to its normal range, but we have not tested that.
 
 ## 5. Map to Pico and check each stage
 

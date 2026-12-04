@@ -42,7 +42,7 @@ import numpy as np
 from scipy import signal
 from scipy.io import wavfile
 
-from kws_config import DEFAULT_CONFIG, load_config  # noqa: F401  load_config is re-exported
+from kws_settings import DEFAULT_CONFIG, load_config  # noqa: F401  load_config is re-exported
 from kws_data import SAMPLE_LENGTH, SAMPLE_RATE
 
 SPLITS = ('train', 'validation', 'test')
@@ -50,7 +50,11 @@ NOISE_FOLDER = '_background_noise_'
 
 def read_wav(path, sample_rate=SAMPLE_RATE):
     """Read a WAV file as mono ``float32`` on the int16 scale, resampled to ``sample_rate``."""
-    rate, data = wavfile.read(path)
+    with warnings.catch_warnings():
+        # Some Speech Commands files carry a metadata chunk scipy does not know. It only warns
+        # that it skips it: the samples are read correctly.
+        warnings.simplefilter('ignore', wavfile.WavFileWarning)
+        rate, data = wavfile.read(path)
     if data.ndim > 1:
         data = data.mean(axis=1)
     if data.dtype == np.uint8:
@@ -295,14 +299,25 @@ def make_eval_dataset(X, y, batch_size=128):
     return tf.data.Dataset.from_tensor_slices((X, y.astype(np.int64))).batch(batch_size)
 
 
-def calibration_samples(X, count=100, length=1024, seed=42):
+def calibration_samples(X, y, count=100, length=1024, seed=42):
     """Quantization calibration set: ``count`` segments of ``length`` samples as int16.
     (Defaults are the config's ``quantization.calibration_samples`` and ``calibration_length``.)
 
-    Each is cut from the middle of a random training clip, as the Speech Commands set
-    was. Calibrate on audio that covers every class and the noise you expect.
+    The same number of segments comes from every class present in ``y``, ``unknown`` and
+    ``silence`` included (a remainder goes to randomly chosen classes), so each kind of audio the
+    model will meet sets the activation ranges equally. This is how the pretrained model's
+    calibration set was made too: from a class-balanced training batch. Each segment is cut from
+    the middle of a random clip of its class; a class with fewer clips than it needs is sampled
+    with repeats. The result is shuffled.
     """
     rng = np.random.default_rng(seed)
-    clips = X[rng.choice(len(X), size=count, replace=len(X) < count), :, 0]
+    X, y = np.asarray(X), np.asarray(y)
+    classes = np.unique(y)
+    per_class = np.full(len(classes), count // len(classes))
+    per_class[rng.permutation(len(classes))[:count % len(classes)]] += 1
+    picked = np.concatenate([
+        rng.choice(np.flatnonzero(y == c), size=n, replace=n > np.sum(y == c))
+        for c, n in zip(classes, per_class)])
+    clips = X[rng.permutation(picked), :, 0]
     start = X.shape[1] // 2
     return clips[:, start:start + length, np.newaxis].astype(np.int16)

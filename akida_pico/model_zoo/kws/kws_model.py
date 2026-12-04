@@ -5,8 +5,8 @@ Model definition and Pico conversion steps for the Pico KWS model.
 
 The architecture is a stack of *kernelized* state-space (SSM) blocks on raw audio, the same one
 as ``akida_models.tenn_recurrent_sc12``. :func:`build_kws_model` builds it from a few numbers, so
-you can change its size or shape (see ``kws_config.py``): the ``base`` preset reproduces the
-pretrained model exactly, and ``small`` and ``large`` scale its widths. Training uses the
+you can change its size or shape (see ``kws_defaults.yaml``): the ``base`` preset reproduces the
+pretrained model exactly, and ``small`` halves its widths. Training uses the
 kernelized form, which processes a whole clip at once. Pico runs the equivalent *stateful*
 form, one chunk at a time, carrying the SSM state between chunks. The pipeline is:
 
@@ -33,7 +33,7 @@ from quantizeml.models import QuantizationParams
 from tf_keras.layers import GlobalAveragePooling1D, Input, Rescaling, SpatialDropout1D
 from tf_keras.models import Model
 
-from kws_config import architecture, chunk_size, default_config, load_config
+from kws_settings import architecture, chunk_size, default_config, load_config
 from kws_data import NUM_CLASSES
 
 
@@ -47,7 +47,7 @@ def build_kws_model(num_classes=NUM_CLASSES, config=None):
 
     Args:
         num_classes (int): outputs of the classification head.
-        config (dict, optional): a config from :func:`kws_config.load_config`.
+        config (dict, optional): a config from :func:`kws_settings.load_config`.
     """
     config = config or default_config()
     window = config['audio']['window']
@@ -101,7 +101,7 @@ def quantize_kws_model(stateful_model, samples, config=None):
     Args:
         stateful_model: output of :func:`to_stateful`.
         samples (np.ndarray): calibration segments, ``(count, length, 1)`` int16.
-        config (dict, optional): a config from :func:`kws_config.load_config`.
+        config (dict, optional): a config from :func:`kws_settings.load_config`.
     """
     q = (config or default_config())['quantization']
     return quantizeml.models.quantize(

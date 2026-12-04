@@ -16,7 +16,11 @@ with probability ``p``, in the order listed:
       - {name: speed, p: 0.5, min_factor: 0.9, max_factor: 1.1}
       - {name: background_noise, p: 0.8, min_snr_db: 5, max_snr_db: 20}
 
-Built in: ``speed``, ``pitch_shift``, ``time_shift``, ``echo``, ``background_noise``, ``gain``.
+Built in: ``speed``, ``pitch_shift``, ``time_shift``, ``echo``, ``background_noise``, ``gain``,
+``shift_and_noise`` and ``spectral_mask``. The last two are the pair the SC10 training utilities of
+``akida_models`` apply to Speech Commands: a circular time shift with Gaussian noise, and a
+SpecAugment-style mask on the spectrum. Unlike those utilities, which draw one shift and one mask
+for a whole batch, they draw a new one for every clip.
 
 Adding your own takes one function. Register it here with :func:`register`, or put it in a
 module of yours and name it in the config as ``module:factory``:
@@ -40,7 +44,7 @@ from fractions import Fraction
 import numpy as np
 from scipy import signal
 
-from kws_config import DEFAULT_CONFIG
+from kws_settings import DEFAULT_CONFIG
 
 # Default only: the training script passes the config's audio.sample_rate.
 SAMPLE_RATE = DEFAULT_CONFIG['audio']['sample_rate']
@@ -214,6 +218,43 @@ def gain(context, min_db=-12.0, max_db=6.0):
 
     def apply(audio, rng):
         return _clip(audio * 10 ** (rng.uniform(min_db, max_db) / 20))
+    return apply
+
+
+@register('shift_and_noise')
+def shift_and_noise(context, max_shift=1600, noise_std=0.01):
+    """Roll the clip in time by up to ``max_shift`` samples, then add Gaussian noise.
+
+    What scrolls off one end of the clip wraps round to the other, so no silence is inserted.
+    ``noise_std`` is the noise's standard deviation as a fraction of int16 full scale.
+    """
+    def apply(audio, rng):
+        shift = int(rng.integers(-max_shift, max_shift + 1))
+        noise = rng.normal(0.0, noise_std * INT16_MAX, size=audio.shape)
+        return _clip(np.roll(audio, shift) + noise)
+    return apply
+
+
+@register('spectral_mask')
+def spectral_mask(context, block_size=256, max_time_mask=10, max_freq_mask=10):
+    """Mask a run of time blocks and a band of frequencies, SpecAugment-style.
+
+    The clip is cut into blocks of ``block_size`` samples and each block is moved to the frequency
+    domain. A run of up to ``max_time_mask`` whole blocks, and a run of up to ``max_freq_mask``
+    frequency bins in every block, are zeroed before going back to samples.
+    """
+    def apply(audio, rng):
+        length = len(audio)
+        blocks = np.pad(audio, (0, (-length) % block_size)).reshape(-1, block_size)
+        spectrum = np.fft.rfft(blocks, axis=1)
+        n_blocks, n_bins = spectrum.shape
+        t_len = int(rng.integers(0, max_time_mask + 1))
+        t0 = int(rng.integers(0, max(n_blocks - t_len, 1)))
+        f_len = int(rng.integers(0, max_freq_mask + 1))
+        f0 = int(rng.integers(0, max(n_bins - f_len, 1)))
+        spectrum[t0:t0 + t_len, :] = 0
+        spectrum[:, f0:f0 + f_len] = 0
+        return _clip(np.fft.irfft(spectrum, n=block_size, axis=1).reshape(-1)[:length])
     return apply
 
 

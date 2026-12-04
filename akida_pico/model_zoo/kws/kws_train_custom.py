@@ -16,7 +16,7 @@ Usage:
     python kws_train_custom.py -c kws_config.yaml -s models/kws_custom.h5
 
 See ``kws_config.yaml`` for the settings and the README for the folder layout. The model is
-the architecture the config's ``model`` section describes (a ``small``, ``base`` or ``large``
+the architecture the config's ``model`` section describes (a ``small`` or ``base``
 preset, or your own channel widths) with one output per class, or your own: name a
 ``module:function(num_classes, window)`` as ``model.builder`` and return an untrained keras
 model that takes a ``(window, 1)`` input.
@@ -91,7 +91,7 @@ if __name__ == '__main__':
     calibration_path = sidecar(save_path, 'calibration.npz')
     q = config['quantization']
     np.savez(calibration_path, data=calibration_samples(
-        data.train[0], count=q['calibration_samples'], length=q['calibration_length'],
+        *data.train, count=q['calibration_samples'], length=q['calibration_length'],
         seed=config['seed']))
     print(f'Saved {labels_path} and {calibration_path}')
 

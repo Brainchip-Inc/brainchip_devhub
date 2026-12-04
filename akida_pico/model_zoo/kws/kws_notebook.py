@@ -20,7 +20,7 @@
 # # Keyword Spotting (KWS) on Akida Pico — Training on Your Own Keywords
 #
 # <p align="right">
-# Run Time: ~10 minutes on a GPU (an NVIDIA RTX 2080 Ti) / a step took about a second on a CPU in our test, so allow an hour or more there
+# Run Time: ~20 minutes on a GPU (an NVIDIA RTX 2080 Ti), mostly training; set `TRAIN = False` to skip it / many hours on a CPU
 # </p>
 #
 # This notebook walks through the complete pipeline to train, quantize, convert, and evaluate a
@@ -41,11 +41,13 @@
 # 6. Convert it to the **stateful** form, **quantize** it (8-bit weights and activations, 16-bit
 #    input) and convert it to **Akida**, checking the accuracy after each step.
 #
-# **To keep the run short**, the demo trains the `small` model on about 200 clips per keyword for 100
-# short epochs. The accuracy it reaches demonstrates the pipeline; it is not what a real project would
-# get with more data and longer training. To use your own recordings, change the `data` and `keywords`
-# settings in the config below and skip the demo-data cell. For the same steps on the pretrained
-# 12-class model, including the streaming loop, see
+# **What the demo trains.** The `base` model (the pretrained architecture) for 30 epochs on every
+# clip of the four keywords, which is a few thousand of each, and it reaches about 92% on its own
+# held-out test split. That is close to what the full 12-class pretrained model reaches
+# (see the [README](README.md)), but with four keywords, so the number is not comparable with it.
+# **The amount of data matters more than the model size**: see the note in step 5. To use your own
+# recordings, change the `data` and `keywords` settings in the config below and skip the demo-data
+# cell. For the same steps on the pretrained 12-class model, including the streaming loop, see
 # [kws_notebook_evaluation.ipynb](kws_notebook_evaluation.ipynb).
 
 # %%
@@ -63,6 +65,7 @@ os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 
 import json
 import pathlib
+import warnings
 import numpy as np
 import matplotlib.pyplot as plt
 import akida
@@ -70,12 +73,15 @@ from tf_keras.utils import set_random_seed
 from akida_models.tenn_recurrent.sc12_train import compile_model, train_model
 
 from kws_augment import build_pipeline
-from kws_config import chunk_ms, chunk_size, load_config, stage_suffix
+from kws_settings import chunk_ms, chunk_size, load_config, stage_suffix
 from kws_custom_data import (calibration_samples, load_dataset_from_config,
                              make_eval_dataset, make_train_dataset)
 from kws_eval import (predict_akida, predict_kernelized, predict_stateful, scores,
                       mapping_summary)
 from kws_model import load_kws_model, build_kws_model, quantize_kws_model, to_akida, to_stateful
+
+# The models are saved as .h5, the format of the pretrained weights, which Keras calls legacy.
+warnings.filterwarnings('ignore', message='You are saving your model as an HDF5 file')
 
 # %% [markdown]
 # ## 1. Configure
@@ -109,10 +115,10 @@ CONFIG_PATH.parent.mkdir(exist_ok=True)
 CONFIG_PATH.write_text(f"""
 data: {DEMO_DATA}
 keywords: ['yes', 'no', 'up', 'down']     # quote yes/no: YAML would read them as booleans
-epochs: 100                                # short epochs: about 40 steps each
+epochs: 30                                 # about 600 steps each
 batch_size: 32
 model:
-  preset: small                            # small | base, or set channels yourself
+  preset: base                             # small | base, or set channels yourself
 augmentations:
   - {{name: time_shift, p: 0.5, max_shift_ms: 100}}
   - {{name: background_noise, p: 0.8, min_snr_db: 5, max_snr_db: 20}}
@@ -143,7 +149,7 @@ print(f"quantization: {config['quantization']['weight_bits']}-bit weights, "
 #
 # **Getting demo data.** The next cell downloads the Speech Commands v0.02 archive (about 2.3 GB,
 # [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) and copies a small subset into that
-# layout: up to 250 clips of each keyword, a dozen clips of each other word as `unknown`, and the
+# layout: every clip of each keyword, up to 40 clips of each other word as `unknown`, and the
 # background-noise recordings. **Skip this cell if you have your own folder.**
 
 # %%
@@ -152,7 +158,7 @@ import urllib.request
 
 URL = 'https://download.tensorflow.org/data/speech_commands_v0.02.tar.gz'
 ARCHIVE = pathlib.Path('data/speech_commands_v0.02.tar.gz')
-PER_KEYWORD, PER_OTHER_WORD = 250, 12
+PER_KEYWORD, PER_OTHER_WORD = None, 40       # None: keep every clip of a keyword
 
 kept = {}
 if not pathlib.Path(DEMO_DATA).exists():
@@ -284,7 +290,7 @@ plt.show()
 # - **Memory.** On top of these, the mapper checks every layer's events, states, filters and time
 #   constants against the SRAM sizes of the device. That is the limit `base` is close to.
 #
-# `kws_config.py` does not check these for you, so the mapping below is where you find out.
+# `kws_settings.py` does not check these for you, so the mapping below is where you find out.
 #
 # **What to look for.** `1` hardware sequence, `0` software sequences and `1 × TNP_R` in the mapping summary. If mapping raises an
 # error, the message says which memory ran out: make the model smaller.
@@ -294,7 +300,7 @@ model = build_kws_model(data.num_classes, config)
 print(f'{model.count_params():,} parameters | input {model.input_shape} | output {model.output_shape}')
 
 q = config['quantization']
-calibration = calibration_samples(data.train[0], count=q['calibration_samples'],
+calibration = calibration_samples(*data.train, count=q['calibration_samples'],
                                   length=q['calibration_length'], seed=config['seed'])
 
 untrained = to_akida(quantize_kws_model(to_stateful(model, config=config), calibration, config))
@@ -319,15 +325,21 @@ print(mapping_summary(untrained))
 # keeps improving while validation does not, the model is memorising your clips: add data or
 # augmentation.
 #
-# **How long it takes.** This demo is about 4,000 training steps. That is a few minutes on a GPU, but
-# a step took about a second on the CPU we tried, so use a GPU if you have one (Colab provides one).
-# Too few steps is a common reason for a from-scratch run that seems stuck: in our test, a tenth as
-# many steps left this demo at 19% accuracy, barely above the 17% of guessing among six classes.
+# **How long it takes.** This demo is about 18,000 training steps: roughly 20 minutes on a GPU. On a
+# CPU allow many hours (a step took about a second in our test of a smaller demo), so use a GPU if
+# you have one (Colab provides one).
+#
+# **More data beats a bigger model.** We trained this recipe on the same four keywords with different
+# amounts of data, each scored on its own held-out test split: 250 clips per keyword reached 76%,
+# 1,000 reached 88%, and every clip (about 3,200 each, what this notebook uses) reached 92 to 93%. At 1,000 clips
+# per keyword the `small` and `base` models scored 87% and 88%, which is within the noise of
+# a 501-clip test set. If your accuracy is low, record or collect more data before making the
+# model larger.
 #
 # **Skipping training.** Set `TRAIN = False` in the next cell to reuse `models/kws_demo.h5`, saved at the
-# end of an earlier run, and go straight to evaluation and conversion. That is handy when you are only
-# changing the quantization settings: they do not affect training, so there is no need to wait for it
-# again.
+# end of an earlier run of this notebook, and go straight to evaluation and conversion. That is handy
+# when you are only changing the quantization settings: they do not affect training, so there is no
+# need to wait for it again. It needs that file, so run the notebook once with `TRAIN = True` first.
 
 # %%
 TRAIN = True      # False: reuse models/kws_demo.h5 from an earlier run instead of training
@@ -342,6 +354,9 @@ if TRAIN:
     compile_model(model, steps_per_epoch * config['epochs'])
     train_model(model, train_ds, val_ds, steps_per_epoch, config['epochs'])
 else:
+    if not pathlib.Path('models/kws_demo.h5').exists():
+        raise FileNotFoundError('models/kws_demo.h5 does not exist yet: run the notebook once with '
+                                'TRAIN = True, which saves it in step 7')
     model = load_kws_model('models/kws_demo.h5', data.num_classes, config)
 
 # %% [markdown]
@@ -374,14 +389,16 @@ print(f'float, stateful:   {acc_stateful * 100:.2f}% accuracy, macro-F1 {f1_stat
 
 # %% [markdown]
 # **Quantization.** Post-training quantization with the recipe from the config, calibrated on audio
-# cut from your **training** clips (the `calibration` array built above). Calibration should cover
-# every class and the noise you expect: a large drop here usually means it does not.
+# cut from your **training** clips (the `calibration` array built above), the same number from every
+# class, `unknown` and `silence` included. Calibration should cover every class and the noise you
+# expect: a large drop here usually means it does not.
 #
-# **Calibration segments must be long.** The config cuts 100 segments of 4,096 samples. The model is
-# recurrent, and in our tests of this demo, segments of 1,024 samples (what the pretrained
-# model's committed set uses) cut the quantized accuracy from 76% to between 53% and 60%, while
-# 4,096 samples or more kept it at 73% to 75%. That was one small model and a 100-clip test set, so check
-# the quantized accuracy of yours.
+# **Calibration segments.** The config cuts 100 segments of 4,096 samples. The model is recurrent,
+# and on an earlier, weakly trained version of this demo (76% float), segments of 1,024 samples (what
+# the pretrained model's committed set uses) cut the quantized accuracy to between 53% and 60%. On the
+# demo as trained here, 1,024 and 4,096 samples both gave the same quantized accuracy (92.3%). So long
+# segments are cheap insurance, not a requirement. That was one model each, so check the quantized
+# accuracy of yours.
 
 # %%
 quantized = quantize_kws_model(stateful, calibration, config)
@@ -414,10 +431,9 @@ print(f'Akida:             {acc_akida * 100:.2f}% accuracy, macro-F1 {f1_akida:.
 # Macro-F1 follows accuracy when the classes are balanced. If it is clearly lower, some class is doing
 # much worse than the rest: look at which one before trusting the accuracy.
 #
-# On a test split this small (100 clips), a difference of a few clips is a point or more, so do not
-# read much into gaps between stages here. With a real test set of hundreds or thousands of clips the comparison
-# becomes meaningful. For a reference of what the pipeline gives on a full test set, see the
-# [README](README.md).
+# In this demo the macro-F1 is clearly below the accuracy, so some class is doing much worse than the
+# rest. The per-class report below shows which one. For a reference of what the pipeline gives on a
+# full test set, see the [README](README.md).
 
 # %%
 print(f'{"stage":<22}{"accuracy":>10}{"macro-F1":>10}')
@@ -425,6 +441,19 @@ for name, acc, f1 in [('float, kernelized', acc_kernelized, f1_kernelized),
                       ('float, stateful', acc_stateful, f1_stateful),
                       ('quantized', acc_quantized, f1_quantized), ('Akida', acc_akida, f1_akida)]:
     print(f'{name:<22}{acc * 100:>9.2f}%{f1:>10.3f}')
+
+# %% [markdown]
+# **Which class is weak?** The per-class report of the float model on the test split. Expect the
+# keywords and `silence` to score well and `unknown` to score much lower: the demo keeps only 40
+# clips of each other word, so the model has heard little of what "not a keyword" sounds like, and
+# it is the class that is easiest to confuse with a keyword. More varied non-keyword speech in
+# `unknown` is what improves it, and it is the first thing to check when macro-F1 lags accuracy.
+
+# %%
+from sklearn.metrics import classification_report
+
+print(classification_report(y_test, predict_kernelized(model, X_test, batch_size=config['batch_size']),
+                            target_names=data.labels, digits=3))
 
 # %% [markdown]
 # ## 7. Save what you need to deploy

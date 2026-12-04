@@ -44,6 +44,7 @@ import re
 import numpy as np
 import tensorflow as tf
 import tf_keras as keras
+from sklearn.metrics import accuracy_score, f1_score
 from tqdm import tqdm
 
 import akida
@@ -64,27 +65,14 @@ def _clip_predictions(logits_sum, num_chunks):
     return np.argmax(logits_sum / num_chunks, axis=-1)
 
 
-def macro_f1(y, predictions):
-    """Macro-averaged F1: the mean over classes of each class's F1 score.
+def scores(y, predictions):
+    """``(accuracy, macro_f1)`` for the predicted classes returned by the ``predict_*`` functions.
 
     Accuracy counts every clip equally, so on a test set where one class (usually ``unknown``)
-    dominates it can look good while the keywords are missed. Macro-F1 weights every class
-    equally, so a weak keyword pulls it down. Classes that appear in neither the labels nor the
-    predictions are left out of the mean.
+    dominates it can look good while the keywords are missed. Macro-F1 (scikit-learn's
+    ``f1_score``, averaged over classes) weights every class equally, so a weak keyword pulls it down.
     """
-    y, predictions = np.asarray(y), np.asarray(predictions)
-    scores = []
-    for c in np.union1d(y, predictions):
-        tp = np.sum((predictions == c) & (y == c))
-        fp = np.sum((predictions == c) & (y != c))
-        fn = np.sum((predictions != c) & (y == c))
-        scores.append(2 * tp / (2 * tp + fp + fn))
-    return float(np.mean(scores))
-
-
-def scores(y, predictions):
-    """``(accuracy, macro_f1)`` for the predicted classes returned by the ``predict_*`` functions."""
-    return float(np.mean(np.asarray(predictions) == np.asarray(y))), macro_f1(y, predictions)
+    return float(accuracy_score(y, predictions)), float(f1_score(y, predictions, average='macro'))
 
 
 def predict_kernelized(model, X, batch_size=64):

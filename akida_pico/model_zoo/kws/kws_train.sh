@@ -5,7 +5,7 @@
 # convert to Akida, evaluate at every stage.
 #
 # Quantization is post-training (no QAT): 8-bit weights and activations, 16-bit input (the
-# defaults of kws_config.py).
+# defaults in kws_defaults.yaml).
 # Calibration uses 100 segments of 1,024 samples; the committed file is used by default.
 #
 # Usage:
@@ -36,7 +36,7 @@ fi
 python kws_eval.py -l models/tenn_recurrent_sc12.h5 $DATA_ARG $EVAL_ARGS
 
 # 4-6. Stateful conversion (exact, 256-sample chunks), post-training quantization (8-bit weights
-# and activations, 16-bit input) and Akida conversion. The recipe is in kws_config.py: pass a
+# and activations, 16-bit input) and Akida conversion. The recipe is in kws_defaults.yaml: pass a
 # config with -c to change it.
 python kws_convert.py -l models/tenn_recurrent_sc12.h5 --calibration "$CALIB"
 

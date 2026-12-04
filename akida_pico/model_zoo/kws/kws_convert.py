@@ -11,7 +11,7 @@ Three steps, each writing a file next to the input (``models/x.h5`` gives):
 
 The chunk size is the product of the architecture's subsampling factors, and the quantization
 recipe (bits, input type, calibration) is the ``quantization`` section of the config: see
-``kws_config.py``. With no config it is the pretrained model's: 256-sample chunks, 8-bit weights
+``kws_defaults.yaml``. With no config it is the pretrained model's: 256-sample chunks, 8-bit weights
 and activations, 16-bit input.
 
 Quantization is calibrated on real audio: pass the ``.npz`` that ``kws_train_custom.py`` wrote
@@ -31,7 +31,7 @@ import tf_keras as keras
 
 import akida_models  # noqa: F401  registers the custom layers for load_model
 
-from kws_config import chunk_size, load_config, stage_suffix
+from kws_settings import chunk_size, load_config, stage_suffix
 from kws_model import quantize_kws_model, to_akida, to_stateful
 
 if __name__ == '__main__':

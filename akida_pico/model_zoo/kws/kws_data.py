@@ -7,7 +7,7 @@ afterwards in ``~/tensorflow_datasets`` or in the directory passed as ``data_pat
 Clips are kept as **raw audio in the int16 range**: Pico has no FFT/MFCC front end, so there
 is no feature extraction here, only padding to a fixed window.
 
-The audio format comes from ``kws_config.py`` (override it in your YAML config). Its defaults are
+The audio format comes from ``kws_defaults.yaml`` (override it in your YAML config). Its defaults are
 the ones the pretrained model uses: 16 kHz audio, a window of 16,384 samples (2^14, about
 1.02 s) and a streaming chunk of 256 samples, so one decision every 16 ms. The chunk is the
 smallest step that completes an output, and it equals how much the model downsamples time. Speech
@@ -16,20 +16,20 @@ Commands itself is recorded at 16 kHz, so the pretrained pipeline keeps that rat
 import numpy as np
 import tensorflow_datasets as tfds
 
-from kws_config import DEFAULT_CONFIG, chunk_size, default_config
+from kws_settings import DEFAULT_CONFIG, REFERENCE, chunk_size, default_config
 
-# TFDS label order for the 12-class task: 10 keywords, then silence and unknown.
-LABEL_NAMES = ['down', 'go', 'left', 'no', 'off', 'on', 'right', 'stop', 'up', 'yes',
-               'silence', 'unknown']
+# The 12-class task: 10 keywords, then silence and unknown, in the TFDS label order. Set in
+# kws_defaults.yaml, under ``reference``.
+LABEL_NAMES = list(REFERENCE['labels'])
 NUM_CLASSES = len(LABEL_NAMES)
 
-# The defaults of the pretrained model, read from the config module. The functions below take
+# The defaults of the pretrained model, read from kws_defaults.yaml. The functions below take
 # the values as arguments, so a custom config can pass its own.
 SAMPLE_RATE = DEFAULT_CONFIG['audio']['sample_rate']
 SAMPLE_LENGTH = DEFAULT_CONFIG['audio']['window']
 CHUNK_SIZE = chunk_size(default_config())
 # Clips drawn per class in each epoch of the reference recipe.
-TARGET_PER_CLASS = 3100
+TARGET_PER_CLASS = REFERENCE['clips_per_class']
 
 
 def _pad(audio, length):

@@ -21,7 +21,7 @@ DATADIR="${2:-}"
 DATA_ARG=${DATADIR:+-d "$DATADIR"}
 MODEL=models/kws_custom
 # The quantized models are named after the bits in the config: i8_w8_a8 by default
-SUFFIX=$(python -c "import kws_config as k; print(k.stage_suffix(k.load_config('$CONFIG')))")
+SUFFIX=$(python -c "import kws_settings as k; print(k.stage_suffix(k.load_config('$CONFIG')))")
 
 mkdir -p models
 

@@ -13,6 +13,7 @@ dependencies = [
     "pyftdi",
     "ipykernel",
     "pyyaml",
+    "scikit-learn",
     "pywavelets",
     "wfdb"
 ]

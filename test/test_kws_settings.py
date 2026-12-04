@@ -11,49 +11,61 @@ import pytest
 KWS_DIR = pathlib.Path(__file__).resolve().parents[1] / 'akida_pico' / 'model_zoo' / 'kws'
 sys.path.insert(0, str(KWS_DIR))
 
-import kws_config  # noqa: E402
+import kws_settings  # noqa: E402
 
 
 def load(tmp_path, text):
     pytest.importorskip('yaml')
     path = tmp_path / 'c.yaml'
     path.write_text(text)
-    return kws_config.load_config(path)
+    return kws_settings.load_config(path)
 
 
 # ----------------------------------------------------------------------- defaults
 
 def test_defaults_are_the_pretrained_models_settings():
-    config = kws_config.load_config(require_keywords=False)
+    config = kws_settings.load_config(require_keywords=False)
     assert config['audio'] == {'sample_rate': 16000, 'window': 16384}
-    assert kws_config.architecture(config)['channels'] == [8, 16, 32, 64, 96, 128]
-    assert kws_config.chunk_size(config) == 256
-    assert kws_config.chunk_ms(config) == 16.0
+    assert kws_settings.architecture(config)['channels'] == [8, 16, 32, 64, 96, 128]
+    assert kws_settings.chunk_size(config) == 256
+    assert kws_settings.chunk_ms(config) == 16.0
     q = config['quantization']
     assert (q['weight_bits'], q['activation_bits'], q['input_dtype']) == (8, 8, 'int16')
-    # Long calibration segments: 1,024 samples cost 16-23 points on the demo model (see akida.md)
+    # Long calibration segments are cheap insurance against the loss seen on a weak model (akida.md)
     assert q['calibration_length'] >= 4096
-    assert kws_config.stage_suffix(config) == 'i8_w8_a8'
+    assert kws_settings.stage_suffix(config) == 'i8_w8_a8'
 
 
 def test_default_config_is_a_copy():
-    config = kws_config.default_config()
+    config = kws_settings.default_config()
     config['audio']['window'] = 1
-    assert kws_config.DEFAULT_CONFIG['audio']['window'] == 16384
+    assert kws_settings.DEFAULT_CONFIG['audio']['window'] == 16384
 
 
 def test_every_preset_is_a_valid_architecture():
-    for name, arch in kws_config.ARCHITECTURES.items():
+    for name, arch in kws_settings.ARCHITECTURES.items():
         assert len(arch['channels']) == len(arch['subsampling']), name
         assert 16384 % math.prod(arch['subsampling']) == 0, name
 
 
-def test_shipped_config_is_valid_and_documents_the_defaults():
+def test_template_config_is_valid_and_repeats_the_defaults():
     pytest.importorskip('yaml')
-    config = kws_config.load_config(KWS_DIR / 'kws_config.yaml')
-    assert config['audio'] == kws_config.DEFAULT_CONFIG['audio']
-    assert config['quantization'] == kws_config.DEFAULT_CONFIG['quantization']
-    assert config['model'] == kws_config.DEFAULT_CONFIG['model']
+    config = kws_settings.load_config(KWS_DIR / 'kws_config.yaml')
+    assert config['audio'] == kws_settings.DEFAULT_CONFIG['audio']
+    assert config['quantization'] == kws_settings.DEFAULT_CONFIG['quantization']
+    assert config['model'] == kws_settings.DEFAULT_CONFIG['model']
+
+
+def test_every_default_lives_in_the_defaults_yaml():
+    import yaml
+    shipped = yaml.safe_load((KWS_DIR / 'kws_defaults.yaml').read_text())
+    assert set(shipped) == set(kws_settings.DEFAULT_CONFIG) | {'presets', 'reference', 'benchmark'}
+    assert shipped['presets'] == kws_settings.ARCHITECTURES
+    # Unquoted no/off/on/yes would load as booleans: the labels must all be text.
+    assert all(isinstance(label, str) for label in kws_settings.REFERENCE['labels'])
+    assert len(kws_settings.REFERENCE['labels']) == 12 and kws_settings.REFERENCE['labels'][-2:] == ['silence', 'unknown']
+    assert kws_settings.REFERENCE['clips_per_class'] == 3100
+    assert kws_settings.BENCHMARK['num_frames'] == 1000
 
 
 # ----------------------------------------------------------------------- overrides
@@ -63,27 +75,27 @@ def test_sections_merge_field_by_field(tmp_path):
                             'quantization: {weight_bits: 4}\nmodel: {preset: small}\n')
     assert config['audio'] == {'sample_rate': 8000, 'window': 16384}
     assert config['quantization']['weight_bits'] == 4 and config['quantization']['activation_bits'] == 8
-    assert kws_config.architecture(config)['channels'] == kws_config.ARCHITECTURES['small']['channels']
-    assert kws_config.chunk_ms(config) == 32.0         # the same 256 samples last twice as long
+    assert kws_settings.architecture(config)['channels'] == kws_settings.ARCHITECTURES['small']['channels']
+    assert kws_settings.chunk_ms(config) == 32.0         # the same 256 samples last twice as long
 
 
 def test_model_fields_override_the_preset(tmp_path):
     config = load(tmp_path, 'keywords: [a]\nmodel: {channels: [4, 8, 8, 8, 8, 8], dropout: 0.2}\n')
-    arch = kws_config.architecture(config)
+    arch = kws_settings.architecture(config)
     assert arch['channels'] == [4, 8, 8, 8, 8, 8] and arch['dropout'] == 0.2
-    assert arch['subsampling'] == kws_config.ARCHITECTURES['base']['subsampling']
+    assert arch['subsampling'] == kws_settings.ARCHITECTURES['base']['subsampling']
 
 
 def test_chunk_is_the_product_of_the_subsampling(tmp_path):
     config = load(tmp_path, 'keywords: [a]\nmodel: {subsampling: [4, 4, 2, 2, 2, 1]}\n')
-    assert kws_config.chunk_size(config) == 128
+    assert kws_settings.chunk_size(config) == 128
     config = load(tmp_path, 'keywords: [a]\naudio: {window: 8192}\n')
-    assert kws_config.chunk_size(config) == 256
+    assert kws_settings.chunk_size(config) == 256
 
 
 def test_custom_builder_keeps_the_audio_checks(tmp_path):
     config = load(tmp_path, 'keywords: [a]\nmodel: {builder: "my_models:build", subsampling: [8, 8, 4]}\n')
-    assert kws_config.chunk_size(config) == 256 and kws_config.architecture(config)['channels'] is None
+    assert kws_settings.chunk_size(config) == 256 and kws_settings.architecture(config)['channels'] is None
 
 
 # ----------------------------------------------------------------------- errors
@@ -120,7 +132,7 @@ def kws_model():
 
 
 def config_with(**sections):
-    config = kws_config.default_config()
+    config = kws_settings.default_config()
     for name, values in sections.items():
         config[name].update(values)
     return config
@@ -150,4 +162,4 @@ def test_chunk_matches_the_models_time_downsampling(kws_model):
         model = kws_model.build_kws_model(12, config)
         head = model.get_layer('ssm_layer_head')
         steps = head.output.shape[1]
-        assert steps == 16384 // kws_config.chunk_size(config) == 16384 // math.prod(subsampling)
+        assert steps == 16384 // kws_settings.chunk_size(config) == 16384 // math.prod(subsampling)
