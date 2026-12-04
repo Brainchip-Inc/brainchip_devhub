@@ -144,12 +144,115 @@ each example's `docs/metrics.json`; sweep trials in the HUB-21 PR.*
 | AKD1500 [Akida 1] | 32 | yes | 400 MHz | reference chip for Akida 1 numbers in this repo |
 | AKD2500 [Akida 2] | | yes | 1 GHz target | pre-production; the clock may change |
 | Akida 2 FPGA [Akida 2] | 24 (6 nodes) | yes | 25 MHz | current Akida 2 benchmark platform; no power measurement |
+| Pico FPGA [Pico] | 1 × `TNP_R` used by KWS (total unconfirmed) | unconfirmed | 50 MHz | only Pico benchmark platform in this repo; no power measurement |
 
 **[both] A node is 4 NPs.** Akida 2 hardware is often described in nodes, so the
 6-node FPGA has 24 NPs.
 
 *Source: akida1/README.md; `brainchip_utils/hardware_utils.py` (`AKIDA_CLOCKS_HZ`);
-BrainChip engineering, 2026-10-09 (Akida 2 HwPr, nodes and NP counts).*
+BrainChip engineering, 2026-10-09 (Akida 2 HwPr, nodes and NP counts); Pico row:
+`akida_pico/model_zoo/kws/kws_benchmark.py` (`FPGA_CLOCK_HZ`) and its `docs/metrics.json`.*
+
+## Akida Pico
+
+**[Pico] Pico is delivered as IP, and the Pico FPGA is the only platform benchmarked in this
+repo.** It runs at 50 MHz and has no power measurement, so Pico results are latency only.
+*Source: `akida_pico/docs/README.md.template`; `akida_pico/model_zoo/kws/kws_benchmark.py`.*
+
+**[Pico] The processing element is the `TNP_R`, and the KWS model maps to one.** The
+whole model runs as a single hardware sequence on one `TNP_R`, so there are no mapping modes
+to compare. `model.map(device, hw_only=True)` is expected to report 1 sequence and 1 `TNP_R`.
+*Source: measured, Pico FPGA, `akida_pico/model_zoo/kws` (`kws_notebook_evaluation`).*
+
+**[Pico] Latency follows from cycles, not from the clock.** The cycles per chunk come from
+`model.metrics['inference_clk']` divided by the number of chunks, and latency is cycles ÷
+clock. The KWS model's 256-sample chunk at 16 kHz is a 16 ms decision period, and it
+runs in 1.448 ms per chunk at 50 MHz.
+*Source: measured, Pico FPGA, `akida_pico/model_zoo/kws/docs/metrics.json`.*
+
+**[Pico] Models read raw 1-D input and carry state between chunks.** Training uses the
+kernelized state-space form; conversion to the stateful form (`convert_to_stateful`) is
+exact and takes one chunk per call. Quantization is post-training with `quantizeml`
+(8-bit weights and activations, 16-bit input for raw audio).
+*Source: `akida_pico/model_zoo/kws/docs/README.md.template`.*
+
+**[Pico] A model has to fit one `TNP_R`, and the KWS model is already close to the limit.**
+In the software Pico mapper (`akida.PicoIP()`, `map(..., hw_only=True)`, akida 2.19.1), the
+mapper checks the model against two memories of the `TNP_R` and raises a `RuntimeError` when
+either is exceeded. Widening the channels of the KWS architecture (12 classes, 6 SSM blocks):
+
+| Parameters | Channels per block | Result |
+| --- | --- | --- |
+| 26,464 | 8, 16, 16, 32, 48, 64 | maps: 1 sequence, 1 `TNP_R` |
+| 47,584 (the pretrained model) | 8, 16, 32, 64, 96, 128 | maps: 1 sequence, 1 `TNP_R` |
+| 54,976 | 16, 32, 64, 64, 96, 128 | rejected: TSRAM 911 words, limit 892 |
+| 56,032 | 8, 16, 32, 64, 128, 160 | rejected: TSRAM 920 words, limit 892 |
+| 63,424 | 16, 32, 64, 96, 128, 128 | rejected: TSRAM 983 words, limit 892 |
+| 92,992 | 16, 32, 64, 128, 192, 256 | rejected: TSRAM 1,235 words (limit 892), FSRAM 11,144 words (limit 8,192) |
+
+The limits are the mapper's own: TSRAM 892 51-bit words and FSRAM 8,192 64-bit words per
+`TNP_R`. So there is little headroom above the pretrained model, which is why the KWS example
+has a `small` and a `base` preset and no larger one. The same measurements mapped a smaller
+chunk (subsampling `[4, 4, 2, 2, 2, 1]`, 128 samples per call) and a shorter window (8,192
+samples) of the `base` model to 1 sequence and 1 `TNP_R` as well.
+*Source: measured, software Pico mapper, `akida_pico/model_zoo/kws` (`kws_model.py`
+architectures). **(unconfirmed:** whether the Pico FPGA's `TNP_R` has the same limits, and which
+of the memory limits scales with channels or with state size; mapping the same models on the
+FPGA, or BrainChip engineering input, would settle both.)*
+
+**[Pico] Structural limits of the recurrent layers.** Besides the memory checks above, the
+[Akida Pico capabilities](https://doc.brainchipinc.com/user_guide/hardware/pico.html) page (MetaTF
+2.19.3) limits a model of `StatefulRecurrent` layers to:
+- at most 8 `StatefulRecurrent` layers;
+- only a `Dequantizer` or `PicoPostProcessing` after the last of them, as the last layer;
+- an unbounded ReLU, if the layer has one;
+- a first layer with 16-bit inputs of up to 128 channels (8-bit: up to 256), the packed input row
+  (channels × bits) filling a power-of-2 number of 32-bit words of at most 512 bytes. MetaTF does
+  not pad the channels for you;
+- subsampling of at most 4 and at most 256 output channels per layer, and the same number of
+  "stateful channels" in every layer (the page doesn't say which parameter that is);
+- 8, 28 or 32-bit outputs from the last recurrent layer.
+
+CNN2SNN and the simulator don't enforce them; they are checked when the model is mapped, on a real
+or virtual device. The pretrained KWS model has seven recurrent layers in its Akida form (six
+blocks and the head), so by the first rule one more block would still map. **(unconfirmed:** that
+an eight-layer model maps. Mapping one on `akida.PicoIP()` would confirm it.)
+*Source: the capabilities page above; layer count measured on the pretrained model
+(`akida_pico/model_zoo/kws`).*
+
+**[Pico] Calibrate recurrent models on long segments.** Post-training quantization of a stateful
+KWS model lost most of its accuracy when calibrated on short segments. The demo model of the
+Pico KWS training notebook (the `small` preset, 6 classes, float accuracy 76% on a 100-clip test
+split) quantized to:
+
+| Calibration set | Quantized accuracy |
+| --- | --- |
+| 100 × 1,024 samples, from the middle of training clips | 53 % (58 % in the notebook run) |
+| 500 × 1,024, middle | 58 % |
+| 100 × 1,024, random position | 60 % |
+| 100 × 4,096, middle | 75 % (73 % in the notebook run) |
+| 500 × 4,096, random position | 75 % |
+| 100 whole 16,384-sample clips | 75 % |
+
+So on that model the length of the segments mattered, and their number and position did not.
+That model was under-trained, though (76 % float, 250 clips per keyword). On the same demo
+retrained on every clip of its four keywords (92.9 % float, 1,762 test clips), 100 segments of
+1,024 samples and of 4,096 both gave **92.3 %** after quantization, and the pretrained model's
+committed 1,024-sample set loses only 0.4 points. So short segments are not a general problem:
+the loss showed on a weakly trained model. The KWS custom pipeline still defaults to 4,096 as
+cheap insurance. Calibration segments are also taken in equal numbers from every class, `unknown`
+and `silence` included; that made no measurable difference on the retrained demo (92.1 % against
+92.3 % with random clips, four clips out of 1,762).
+*Source: measured, one model per row and one seed, `akida_pico/model_zoo/kws`
+(`kws_notebook_training`, `quantization.calibration_length`), December 2026. **(unconfirmed:**
+why short segments hurt the weak model. We think the recurrent state needs time to build up to
+its normal range; checking the activation ranges per segment length, or repeating this on other
+under-trained models and seeds, would settle it.)*
+
+**Not yet recorded (unconfirmed; BrainChip engineering input would settle each):**
+how many `TNP_R` the FPGA has, and how a `TNP_R` relates to an Akida 2 NP; whether Pico has a
+HwPr equivalent; what the TSRAM and FSRAM hold and which model dimensions use them; input-size
+limits; silicon status and target clock; power or energy figures.
 
 ## Graph constraints
 

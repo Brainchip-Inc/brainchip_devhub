@@ -1,0 +1,81 @@
+# Every default of the Pico KWS pipeline, in one place. The values are the ones the pretrained
+# Speech Commands model uses, apart from the calibration length (see quantization below).
+#
+# You don't edit this file. kws_settings.py reads it, and your own YAML (see kws_config.yaml, the
+# file kws_train_custom.py, kws_convert.py and kws_eval.py take with -c) overrides any of these
+# settings: whatever it leaves out keeps the value here. The defaults are not limits: change the
+# audio, the model and the quantization together, and measure the result.
+
+# --- Data ---------------------------------------------------------------------
+data: data/keywords             # folder with one sub-folder of .wav files per keyword
+keywords: null                  # required for your own data: the keyword folder names, in order
+silence: true                   # add a "silence" class
+unknown: true                   # add an "unknown" class (every other folder is unknown speech)
+validation_fraction: 0.1        # share of files (by speaker group) held out to pick the best epoch
+test_fraction: 0.1              # share held out for the final accuracy
+silence_clips: null             # silence clips in each validation/test split; null: the median keyword count
+
+# --- Audio --------------------------------------------------------------------
+audio:
+  sample_rate: 16000            # Hz: recordings are resampled to this
+  window: 16384                 # samples per training clip: a power of two, a whole number of chunks
+
+# --- Model --------------------------------------------------------------------
+# A preset, optionally with any of its fields overridden, or your own builder. The chunk (samples
+# one streaming step consumes) is the product of `subsampling`: 256 samples, 16 ms at 16 kHz, here.
+model:
+  preset: base                  # one of the presets below
+  channels: null                # output channels of each SSM block (null: the preset's)
+  subsampling: null             # time downsampling of each block (null: the preset's)
+  num_coeffs: null              # SSM embedding coefficients per block (null: the preset's)
+  dropout: null                 # SpatialDropout1D rate after each block (null: the preset's)
+  builder: null                 # 'module:function': your own function(num_classes, window)
+
+# `base` is the architecture of the pretrained model. `small` halves its widths; it was not trained
+# or benchmarked for this example, so measure it on your data and map it on Pico before relying on
+# it. There is no larger preset on purpose: `base` already sits close to what one TNP_R can hold.
+# In the software Pico mapper, models from 55k parameters up (base is 47.6k) were rejected for
+# exceeding the TNP_R's TSRAM (see the README).
+presets:
+  small:
+    channels: [8, 16, 16, 32, 48, 64]
+    subsampling: [4, 4, 2, 2, 2, 2]
+    num_coeffs: 32
+    dropout: 0.1
+  base:
+    channels: [8, 16, 32, 64, 96, 128]
+    subsampling: [4, 4, 2, 2, 2, 2]
+    num_coeffs: 32
+    dropout: 0.1
+
+# --- Training -----------------------------------------------------------------
+epochs: 100
+batch_size: 128
+clips_per_class: null           # clips of each class per epoch; null: the largest keyword class
+seed: 42
+augmentations: []               # applied to training clips only; see kws_config.yaml for the steps
+
+# --- Quantization (post-training, from the trained float model) ---------------
+quantization:
+  weight_bits: 8
+  activation_bits: 8
+  input_dtype: int16            # the model reads raw audio: 8 bits would discard its range
+  calibration_samples: 100      # segments cut from the training clips, the same number of each class
+  # Samples in each calibration segment. The pretrained model's committed set uses 1,024. 4,096
+  # is cheap insurance: on a weakly trained demo model 1,024-sample segments cost 16 to 23 points
+  # of accuracy at the quantized stage, while on a well-trained one they made no difference.
+  calibration_length: 4096
+  batch_size: 100               # calibration batch size
+  epochs: 1                     # calibration passes over the samples
+
+# --- The pretrained Speech Commands model --------------------------------------
+# What kws_train.py, kws_eval.py and kws_benchmark.py use. Not overridable from a config.
+reference:
+  # TFDS label order for the 12-class task: 10 keywords, then silence and unknown.
+  labels: [down, go, left, "no", "off", "on", right, stop, up, "yes", silence, unknown]
+  clips_per_class: 3100         # clips drawn per class in each epoch of the reference recipe
+
+# --- Latency benchmark (kws_benchmark.py) -------------------------------------
+benchmark:
+  num_frames: 1000              # chunks run through the model to measure its latency
+  fpga_clock_hz: 50000000       # clock of the Pico FPGA reference platform

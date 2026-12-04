@@ -58,7 +58,8 @@ jobs:
           # Same pins as pyproject.toml, with the CPU tensorflow build (see ci.yml).
           AKIDA_MODELS_SPEC=$(grep -oE 'akida_models==[0-9][0-9a-z.]*' pyproject.toml | head -1)
           TF_SPEC=$(grep -oE 'tensorflow(\[and-cuda\])?==[0-9][0-9a-z.]*' pyproject.toml | head -1 | sed 's/\[and-cuda\]//')
-          pip install "$TF_SPEC" "$AKIDA_MODELS_SPEC" pytest
+          # pyyaml and scikit-learn are imported by the Pico KWS modules the tests load.
+          pip install "$TF_SPEC" "$AKIDA_MODELS_SPEC" pytest pyyaml scikit-learn
 
       - name: Unit tests
         run: python -m pytest test -v -m "not hardware" --ignore=test/test_models.py
